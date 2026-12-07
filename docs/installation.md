@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Checkmk **2.4 or 2.5**, with Python **3.11+** and `requests` in the site environment.
+- Checkmk **2.4 or 2.5** with Python **3.11+** in the site environment.
 - HTTPS access from the Checkmk site to the FortiAnalyzer appliance.
 - A dedicated account or API token with the [required permissions](authentication.md).
 
@@ -42,7 +42,6 @@ See [development](development.md) for local setup and checks.
    Use the Checkmk Password Store for passwords and tokens.
 4. Review **ADOMs excluded from monitoring**. Checkmk 2.5 enables the
    prefilled list for new rules; in Checkmk 2.4, enable it manually if needed.
-   See [Default ADOM exclusions](#default-adom-exclusions).
 5. Review the [connection settings](#connection-settings), then save the rule.
 6. Activate changes and continue with [service discovery](#discover-and-check-services).
 
@@ -61,27 +60,6 @@ The certificate must match the target address. Disable verification only through
 the explicit TLS option when required. Current rules have no separate API address,
 CA bundle, SSH account or SSH target override. Authentication and permission
 requirements are described in [Authentication and API access](authentication.md).
-
-## Discover and check services
-
-Run service discovery on the host, accept the discovered services and activate
-changes. Inspect **FortiAnalyzer API** for collection errors. After changing the
-monitoring scope, rescan the host and use **Remove vanished services** for items
-that are no longer monitored.
-
-New ADOMs appear during normal service discovery. Configure periodic service
-discovery if new services should be accepted automatically. Removed ADOMs can
-remain UNKNOWN until their vanished services are removed. A failed ADOM list
-query does not remove stored services.
-
-As the Checkmk site user, run discovery and check the result:
-
-```sh
-cmk -vI YOUR_HOST
-cmk -nv YOUR_HOST
-```
-
-## Default ADOM exclusions
 
 In Checkmk 2.5, new rules enable the optional exclusion list automatically.
 In Checkmk 2.4, enable the option manually to apply the exclusions.
@@ -124,20 +102,6 @@ The API log-rate total covers the remaining API results; the SSH volume total
 covers the remaining CLI rows. If SSH is disabled, API checks continue without
 daily-volume or CLI-average metrics. Disabled SSH alone causes no error state.
 
-### Existing rules and services
-
-Updating the package does not add or replace exclusions in existing rules.
-Saved custom lists stay unchanged, and empty or disabled lists remain empty
-or disabled. To use the default exclusions in an existing rule:
-
-1. Open the rule and enable its ADOM exclusion option if necessary.
-2. Enter the names listed above, keeping any additional exclusions you need.
-3. Save the rule and activate changes.
-4. Run **Rescan** on the affected host, then select **Remove vanished services**
-   to remove ADOM services that are no longer monitored.
-
-## Optional SSH log volume
-
 Enable **ADOM log volume via SSH (optional)** in the FortiAnalyzer rule and
 optionally set the SSH port, which defaults to 22. SSH uses the API address,
 Admin user name and password. SSH requires **Admin user** authentication;
@@ -160,7 +124,7 @@ overrides are removed during migration and ignored before the rule is saved.
 SSH host keys are accepted without verification, matching the existing behavior.
 
 For volume metrics, units, dates and error states, see
-[Daily log volume](monitoring.md#daily-log-volume).
+[Daily log volume](monitoring.md#metric-units).
 
 The agent first requests a pseudo-terminal for SSH exec. If the response has
 no readable volume data, or exec is rejected, it opens an interactive CLI shell
@@ -174,7 +138,36 @@ service output. For OpenSSH diagnostics on older configurations, run the same
 command as the Checkmk site user with `-v`; a root session has a different key
 and known_hosts context.
 
-## Switching authentication methods
+## Discover and check services
+
+Run service discovery on the host, accept the discovered services and activate
+changes. Inspect **FortiAnalyzer API** for collection errors. After changing the
+monitoring scope, rescan the host and use **Remove vanished services** for items
+that are no longer monitored.
+
+New ADOMs appear during normal service discovery. Configure periodic service
+discovery if new services should be accepted automatically. Removed ADOMs can
+remain UNKNOWN until their vanished services are removed. A failed ADOM list
+query does not remove stored services.
+
+As the Checkmk site user, run discovery and check the result:
+
+```sh
+cmk -vI YOUR_HOST
+cmk -nv YOUR_HOST
+```
+
+## Existing rules and services
+
+Updating the package does not add or replace exclusions in existing rules.
+Saved custom lists stay unchanged, and empty or disabled lists remain empty
+or disabled. To use the default exclusions in an existing rule:
+
+1. Open the rule and enable its ADOM exclusion option if necessary.
+2. Enter the ADOM names in [Connection settings](#connection-settings), keeping any additional exclusions you need.
+3. Save the rule and activate changes.
+4. Run **Rescan** on the affected host, then select **Remove vanished services**
+   to remove ADOM services that are no longer monitored.
 
 After switching to **API user**, save the rule, activate changes, run **Rescan**
 and select **Remove vanished services**. Device License, Managed Devices,

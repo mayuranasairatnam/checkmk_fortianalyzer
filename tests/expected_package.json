@@ -1,0 +1,25 @@
+{
+  "name": "check_fortianalyzer",
+  "title": "FortiAnalyzer",
+  "files": {
+    "cmk_addons_plugins": [
+      "fortianalyzer/LICENSE",
+      "fortianalyzer/agent_based/fortianalyzer.py",
+      "fortianalyzer/agent_based/fortianalyzer_adoms.py",
+      "fortianalyzer/agent_based/fortianalyzer_api.py",
+      "fortianalyzer/agent_based/fortianalyzer_license.py",
+      "fortianalyzer/agent_based/fortianalyzer_logvolume.py",
+      "fortianalyzer/agent_based/fortianalyzer_managed.py",
+      "fortianalyzer/agent_based/fortianalyzer_resources.py",
+      "fortianalyzer/agent_based/fortianalyzer_support.py",
+      "fortianalyzer/agent_based/fortianalyzer_system.py",
+      "fortianalyzer/graphing/fortianalyzer.py",
+      "fortianalyzer/lib/common.py",
+      "fortianalyzer/libexec/agent_fortianalyzer",
+      "fortianalyzer/rulesets/check_parameters.py",
+      "fortianalyzer/rulesets/special_agent.py",
+      "fortianalyzer/server_side_calls/fortianalyzer.py"
+    ]
+  },
+  "executable": "fortianalyzer/libexec/agent_fortianalyzer"
+}

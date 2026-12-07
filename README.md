@@ -6,12 +6,16 @@
 
 ---
 
-Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer**
+Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.0**
 
 Monitor FortiAnalyzer through a native special agent without an appliance agent.
 Choose **Admin user** for full scope plus optional SSH volume, or **API user** for system information and ADOM log rates using a token.
 
-## Admin user vs API user
+## Monitoring scope
+
+Monitor system information, ADOM log rates and API health. Admin user mode also provides device licenses, managed devices, resources and support status. Optional SSH collection adds daily log volume.
+
+## Authentication methods
 
 | Service / function | Admin user (default) | API user |
 | --- | --- | --- |
@@ -51,11 +55,15 @@ See [installation](docs/installation.md) for the exact fields and defaults,
 [authentication](docs/authentication.md) for account permissions, and
 [monitoring](docs/monitoring.md) for services and thresholds.
 
+## Compatibility and validation
+
+The MKP declares compatibility with Checkmk **2.4 and 2.5**. The available GUI and SSH data depends on firmware and account permissions. Verify ADOM access and compare log rates with the appliance after discovery.
+
 ## Tested environments
 
 | Component | Tested versions |
 | --- | --- |
-| FortiAnalyzer | 7.6.7, 7.6.8 |
+| FortiAnalyzer | 7.6.7, 7.6.8, 7.6.9 |
 | Checkmk | 2.4, 2.5 |
 
 ## Documentation
@@ -69,10 +77,12 @@ See [installation](docs/installation.md) for the exact fields and defaults,
 
 ## Contributing and license
 
-This project is independently developed and maintained. It is not affiliated with, sponsored by, or endorsed by Fortinet.
+This project is independently developed and maintained. It is not affiliated with, sponsored by, or endorsed by the vendors of the products it integrates with.
 
 See the [Contributing Guidelines](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
-Licensed under [GPL-2.0-or-later](LICENSE). Copyright (C) 2026 Mayuran Asairatnam.
-Provided without warranty; appliance licenses/support are separate from this software license.
 
-Icons: [GitHub Octicons](https://github.com/primer/octicons), licensed under [MIT](docs/assets/octicons/LICENSE).
+Licensed under [GPL-2.0-or-later](LICENSE). Copyright (C) 2026 Mayuran Asairatnam.
+The MKP includes the license text. Device and service subscriptions are separate.
+This software is provided without warranty.
+
+[GitHub Octicons](https://github.com/primer/octicons) are licensed under [MIT](docs/assets/octicons/LICENSE).

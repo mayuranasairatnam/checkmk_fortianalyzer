@@ -1,6 +1,6 @@
 # Authentication and API access
 
-[← README](../README.md) · [Installation](installation.md) · [Authentication](authentication.md) · [Monitoring](monitoring.md) · [Development](development.md)
+[← README](../README.md) · [Installation](installation.md) · [Monitoring](monitoring.md) · [Development](development.md)
 
 ## Required account and permissions
 
@@ -9,7 +9,7 @@ endpoints and access to every monitored ADOM. The required admin profile depends
 on the FortiAnalyzer version and GUI endpoints. Restricted profiles may deny
 GUI proxy access in Admin user mode, which is reported as an error.
 
-### Authentication methods
+## Authentication methods
 
 The required **Authentication method** selection displays the matching credentials:
 
@@ -23,9 +23,12 @@ requests from the Checkmk server's source address. Both methods need read access
 to every monitored ADOM and the Logview endpoints. Admin user additionally needs
 access to the GUI endpoints; optional SSH needs CLI permission. Do not assume
 that an API user can access the GUI proxy just because JSON-RPC requests succeed.
-See the [service comparison](../README.md#admin-user-vs-api-user).
+See the [service comparison](../README.md#authentication-methods).
 
-### Admin user login and session lifecycle
+## Connection and authentication
+
+The agent uses HTTPS on port 443 by default, with a 30-second timeout per
+request. The host address must match the server certificate.
 
 Configure the dedicated account's username and password in the **FortiAnalyzer**
 rule under **Authentication method → Admin user** (the default).
@@ -57,8 +60,6 @@ requests logout in its `finally` block, and `Client.logout()` clears the local
 session even if the logout request fails. A failed login stops data collection
 and appears in the API service and affected monitoring services.
 
-### API user token behavior and migration
-
 With **API user**, the collector sends `Authorization: Bearer <token>` on
 JSON-RPC requests. It makes no login, logout, GUI proxy or SSH requests.
 Device License, Managed Devices, Resources and Support services are not
@@ -76,18 +77,18 @@ explicitly when changing a former password rule; migration does not convert an
 admin password into a token. The saved shapes are shown below (`<Checkmk-Secret>`
 is a placeholder, not literal Python):
 
-```python
-# Admin user
+```text
+Admin user
 "authentication": ("password", {"user": "monitoring", "password": <Checkmk-Secret>})
-# API user
+API user
 "authentication": ("token", <Checkmk-Secret>)
 ```
 
 If optional SSH collection is enabled, the same Admin user account and password are used
 for SSH. The account also needs SSH access and permission to run the diagnostic
-command described under [Optional SSH log volume](installation.md#optional-ssh-log-volume).
+command described under [Optional SSH log volume](installation.md#connection-settings).
 
-### API endpoints
+## API endpoints
 
 All API calls are HTTPS POST requests. The selected method determines which
 endpoints are queried:
@@ -138,10 +139,12 @@ No plaintext credential is supplied as a process argument. Token mode supplies
 no username. Invalid or empty secrets and invalid token header characters are
 rejected without echoing the secret. Lookup failures use sanitized diagnostics.
 
-The API service reports collection errors as CRIT. Dependent checks report
+## Troubleshooting
+
+Check **FortiAnalyzer API** first. The API service reports collection errors as CRIT. Dependent checks report
 UNKNOWN when their data is missing or invalid. Skipped GUI/SSH collection in API
 user mode produces no error. Existing GUI services must be removed through
-[service discovery](installation.md#switching-authentication-methods).
+[service discovery](installation.md#existing-rules-and-services).
 
 In Admin user mode, logout runs in `finally`; a failed logout is reported by the
 API service, and server-side closure cannot be guaranteed without a response.
@@ -151,4 +154,4 @@ logout, or `2 + number of monitored ADOMs` with API user. Allow for this in the
 Checkmk data source time limit. ADOM requests run sequentially.
 
 For rate coverage, empty results and partial ADOM failures, see
-[Log rates and partial results](monitoring.md#log-rates-and-partial-results).
+[Log rates and partial results](monitoring.md#troubleshooting).

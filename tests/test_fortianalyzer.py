@@ -3,6 +3,12 @@ Offline regression tests. Small API doubles are used when Checkmk is absent.
 
 Transport, collector and check behavior are tested; doubles do not prove that
 Checkmk can load the package. Run discovery on the target site as documented.
+
+Input:
+    The plug-in sources and simulated dependencies used by the test cases.
+
+Output:
+    Offline test cases available to unittest discovery and direct execution.
 """
 import ast
 import copy
@@ -15,7 +21,6 @@ import json
 from pathlib import Path
 import sys
 import socket
-import tarfile
 import types
 import unittest
 from unittest.mock import patch
@@ -23,19 +28,18 @@ from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 FAMILY = ROOT / 'cmk_addons_plugins' / 'fortianalyzer'
+AGENT = FAMILY / 'libexec' / 'agent_fortianalyzer'
 
 
 def load(name, path):
     """
-    Load a Python module from a source file, including extensionless agents.
+    Load a Python module or extensionless special agent from its source path.
 
     Input:
-        name: Name assigned to the object being created.
-        path: Path to the Python source file.
+        A module name and path to a Python source file or agent executable.
 
     Output:
-        Imported module object after executing its source.
-
+        The loaded module.
     """
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(name, loader)
@@ -56,7 +60,6 @@ except ImportError:
 
         Output:
             State instance.
-
         """
         OK = 0
         WARN = 1
@@ -73,7 +76,6 @@ except ImportError:
 
             Output:
                 Worst state, with CRIT ranked above UNKNOWN.
-
             """
             order = (cls.OK, cls.WARN, cls.UNKNOWN, cls.CRIT)
             return max(states, key=order.index)
@@ -87,7 +89,6 @@ except ImportError:
 
         Output:
             Record instance.
-
         """
         def __init__(self, **kwargs):
             """
@@ -98,7 +99,6 @@ except ImportError:
 
             Output:
                 None; initializes instance attributes for subsequent operations.
-
             """
             self.__dict__.update(kwargs)
 
@@ -113,7 +113,6 @@ except ImportError:
 
         Output:
             Metric instance.
-
         """
         def __init__(self, name, value, **kwargs):
             """
@@ -126,7 +125,6 @@ except ImportError:
 
             Output:
                 None; initializes instance attributes for subsequent operations.
-
             """
             super().__init__(name=name, value=value, **kwargs)
 
@@ -139,7 +137,6 @@ except ImportError:
 
         Output:
             Result instance.
-
         """
         pass
 
@@ -158,7 +155,6 @@ except ImportError:
 
         Output:
             Yields a Result and, when requested, a Metric for the supplied value.
-
         """
         state = State.OK
         for levels, lower in ((levels_upper, False), (levels_lower, True)):
@@ -182,7 +178,7 @@ except ImportError:
         sys.modules[name] = types.ModuleType(name)
     sys.modules['cmk.agent_based.v2'] = api
 
-agent = load('faz_agent', FAMILY / 'libexec' / 'agent_fortianalyzer')
+agent = load('faz_agent', AGENT)
 check_types = importlib.import_module('cmk.agent_based.v2')
 
 # Resolve the plugin namespace through the same import link used during development.
@@ -210,7 +206,6 @@ CHECK_MODULES = (
     resources_checks,
     logvolume_checks,
 )
-builder = load('faz_build', ROOT / 'build_mkp.py')
 
 SYSTEM = {'Hostname': 'FAZ-TEST', 'Version': 'v7.6', 'Serial Number': 'test-serial',
           'Platform Type': 'FAZ-VM64', 'Max Number of Admin Domains': 10}
@@ -232,7 +227,6 @@ class FakeClient:
 
     Output:
         FakeClient instance.
-
     """
     def __init__(self, replacements=None):
         """
@@ -243,7 +237,6 @@ class FakeClient:
 
         Output:
             None; initializes instance attributes for subsequent operations.
-
         """
         self.replacements = replacements or {}
         self.calls = []
@@ -259,7 +252,6 @@ class FakeClient:
 
         Output:
             None; updates fixture authentication state or raises the configured error.
-
         """
         if 'login' in self.replacements:
             raise agent.APIError('Authentication denied')
@@ -273,7 +265,6 @@ class FakeClient:
 
         Output:
             None; updates fixture logout state or raises the configured error.
-
         """
         self.logged_out = True
         if 'logout' in self.replacements:
@@ -289,7 +280,6 @@ class FakeClient:
 
         Output:
             Deep copy of the fixture response, or raises the configured API error.
-
         """
         self.calls.append((url, kwargs))
         values = {'/sys/status': SYSTEM, '/gui/sys/license': LICENSE,
@@ -312,7 +302,6 @@ def section(client=None):
 
     Output:
         Collected section mapping for use by the check tests.
-
     """
     return agent.collect(client or FakeClient(), 'test-user', 'test-password')
 
@@ -326,7 +315,6 @@ def metrics(results):
 
     Output:
         Mapping of metric names to their measured values.
-
     """
     return {r.name: r.value for r in results if isinstance(r, check_types.Metric)}
 
@@ -340,7 +328,6 @@ def states(results):
 
     Output:
         List of states from Result objects.
-
     """
     return [r.state for r in results if isinstance(r, check_types.Result)]
 
@@ -354,7 +341,6 @@ class LogstatsTests(unittest.TestCase):
 
     Output:
         LogstatsTests instance.
-
     """
     def test_sum_all_devices_and_vdoms(self):
         """
@@ -365,7 +351,6 @@ class LogstatsTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         self.assertEqual(agent.logstats_data(STATS), {'logs_per_second': 17.75, 'devices': 2, 'vdoms': 4})
 
@@ -378,7 +363,6 @@ class LogstatsTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         self.assertEqual(agent.logstats_data({'devs': []}), {'logs_per_second': 0, 'devices': 0, 'vdoms': 0})
         self.assertEqual(agent.logstats_data({'devs': [{'vdoms': [{'lograte': 0}]}]})['logs_per_second'], 0)
@@ -392,7 +376,6 @@ class LogstatsTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for data in ({}, {'devs': None}, {'devs': [{}]}, {'devs': [{'vdoms': None}]},
                      {'devs': [{'vdoms': [{'lograte': None}]}]}, {'devs': [None]}):
@@ -408,7 +391,6 @@ class LogstatsTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for rate in (None, True, 'nan', 'inf', -1, {}, 'bad'):
             with self.subTest(rate=rate), self.assertRaises(agent.APIError):
@@ -423,7 +405,6 @@ class LogstatsTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with self.assertRaises(agent.APIError):
             agent.logstats_data({'devs': [{'vdoms': [{'lograte': 1e308}, {'lograte': 1e308}]}]})
@@ -438,7 +419,6 @@ class CollectorTests(unittest.TestCase):
 
     Output:
         CollectorTests instance.
-
     """
     def test_api_version_encoding_logout_and_no_raw_device_data(self):
         """
@@ -449,7 +429,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = FakeClient()
         data = section(client)
@@ -467,7 +446,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/logview/adom/empty/logstats': 'Timeout'}))
         self.assertEqual([s.item for s in adoms_checks.discover_adoms(data)], ['empty', 'production / 7.4'])
@@ -489,7 +467,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/logview/adom/empty/logstats': {'devs': [{'vdoms': [{'lograte': None}]}]}}))
         self.assertEqual(metrics(list(adoms_checks.check_total(NO_LEVELS, data))), {})
@@ -503,7 +480,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/dvmdb/adom': []}))
         self.assertEqual(list(adoms_checks.discover_adoms(data)), [])
@@ -518,7 +494,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/dvmdb/adom': 'Denied'}))
         self.assertEqual(list(adoms_checks.discover_adoms(data)), [])
@@ -533,7 +508,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/dvmdb/adom': [{'name': 'root'}, {'name': 'root'}]}))
         self.assertIn('error', data['adoms'])
@@ -547,7 +521,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = FakeClient({'login': True})
         data = section(client)
@@ -566,7 +539,6 @@ class CollectorTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section(FakeClient({'/gui/sys/license': 'HTTP 403'}))
         self.assertEqual(metrics(list(adoms_checks.check_total(NO_LEVELS, data))), {'logs_per_second': 17.75})
@@ -581,7 +553,6 @@ class CheckTests(unittest.TestCase):
 
     Output:
         CheckTests instance.
-
     """
     def test_lograte_metrics_zero_and_total(self):
         """
@@ -592,7 +563,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section()
         self.assertEqual(metrics(list(adoms_checks.check_adoms('production / 7.4', NO_LEVELS, data))),
@@ -610,7 +580,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         upper = dict(NO_LEVELS, upper=('fixed', (10, 15)))
         self.assertIn(check_types.State.CRIT, states(list(adoms_checks.check_total(upper, section()))))
@@ -626,7 +595,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         self.assertIn(check_types.State.UNKNOWN, states(list(adoms_checks.check_adoms('removed', NO_LEVELS, section()))))
 
@@ -639,7 +607,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for bad in ({'logs_per_second': 0}, {'logs_per_second': -1, 'devices': 1, 'vdoms': 1},
                     {'logs_per_second': 1, 'devices': 0.5, 'vdoms': 1}):
@@ -656,7 +623,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for item in system_checks.SYSTEM_FIELDS:
             result = list(system_checks.check_system(item, section()))
@@ -677,7 +643,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         params = {'levels': ('fixed', (80, 90))}
         self.assertEqual(metrics(list(license_checks.check_license(params, section()))),
@@ -697,7 +662,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         params = resources_checks.check_plugin_fortianalyzer_resources_combined.check_default_parameters
         results = list(resources_checks.check_combined_resources(params, section()))
@@ -728,7 +692,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         params = resources_checks.check_plugin_fortianalyzer_resources.check_default_parameters
         self.assertEqual(metrics(list(resources_checks.check_resources('Memory Used', params, section())))['faz_memory_used'], 512 * 1024)
@@ -749,7 +712,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         self.assertEqual([s.item for s in system_checks.discover_system(section())], list(system_checks.SYSTEM_FIELDS))
         self.assertEqual(len(list(resources_checks.discover_resources(section()))), 1)
@@ -767,7 +729,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         params = resources_checks.check_plugin_fortianalyzer_resources.check_default_parameters
         expected = {'CPU Average': ('faz_cpu_percent', 10), 'Disk Usage': ('faz_disk_percent', 30),
@@ -796,7 +757,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         params = support_checks.check_plugin_fortianalyzer_support.check_default_parameters
         self.assertEqual(set(states(list(support_checks.check_support(params, section())))), {check_types.State.OK})
@@ -815,7 +775,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = section()
         self.assertEqual(api_checks.parse_fortianalyzer([[json.dumps(data)]]), data)
@@ -830,7 +789,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         raw = {'devs': [{'vdoms': vdoms} for vdoms in (
             [{'lograte': 0.266667}], [{}, {'lograte': 0.0}], [{}, {'lograte': 6.5}],
@@ -858,7 +816,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = {'adoms': {'data': {'root': agent.logstats_data({'devs': [{'vdoms': [{}]}]})}}}
         result = list(adoms_checks.check_adoms('root', NO_LEVELS, data))
@@ -875,7 +832,6 @@ class CheckTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = FakeClient({'/logview/adom/empty/logstats': 'Server error'})
         data = agent.collect(client, 'test-user', 'test-password', ['empty'])
@@ -896,7 +852,6 @@ class TransportTests(unittest.TestCase):
 
     Output:
         TransportTests instance.
-
     """
     def client(self, payload):
         """
@@ -907,7 +862,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             API client configured with a mock opener.
-
         """
         client = agent.Client('fortianalyzer.example')
         self.requests = []
@@ -922,7 +876,6 @@ class TransportTests(unittest.TestCase):
 
             Output:
                 Context manager or response double used by the mocked opener.
-
             """
             self.requests.append(request)
             if isinstance(payload, Exception):
@@ -941,7 +894,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = self.client({'session': 'test-session', 'result': [{'status': {'code': 0}, 'data': {}}]})
         client.login('test-user', 'test-password')
@@ -962,7 +914,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = self.client({'jsonrpc': '2.0', 'id': 2, 'result': {'data': STATS}})
         self.assertEqual(client.call('/logview/adom/root/logstats', apiver=3), STATS)
@@ -979,7 +930,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         client = self.client({'result': {'data': STATS}})
         with self.assertRaises(agent.APIError):
@@ -994,7 +944,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for payload in ({'error': {'code': -1}}, {'result': {'error': {'code': -1}, 'data': STATS}},
                         {'result': {'status': {'code': -11}, 'data': STATS}},
@@ -1011,7 +960,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for error in (HTTPError('https://example', 401, 'sensitive', {}, None), URLError('sensitive'), TimeoutError('sensitive')):
             with self.subTest(error=error), self.assertRaises(agent.APIError) as context:
@@ -1027,7 +975,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with self.assertRaises(agent.APIError):
             self.client({'result': [{'status': {'code': 0}}]}).login('user', 'password')
@@ -1041,7 +988,6 @@ class TransportTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with self.assertRaises(agent.APIError) as context:
             self.client({'error': {'code': -32005, 'message': 'sensitive'}}).call('/logview/adom/others/logstats', apiver=3)
@@ -1049,16 +995,15 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn('sensitive', str(context.exception))
 
 
-class PackageTests(unittest.TestCase):
+class IntegrationTests(unittest.TestCase):
     """
-    Regression tests for Package.
+    Check rule migration, agent arguments and plug-in registration.
 
     Input:
         Test method selected by the unittest runner.
 
     Output:
-        PackageTests instance.
-
+        IntegrationTests instance.
     """
     def test_rule_migration_removes_address_and_ca_overrides(self):
         """
@@ -1069,7 +1014,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions verify migration, input preservation and form fields.
-
         """
         tree = ast.parse((FAMILY / 'rulesets' / 'special_agent.py').read_text())
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
@@ -1106,7 +1050,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions verify API and SSH command arguments and secret identity.
-
         """
         api = types.ModuleType('cmk.server_side_calls.v1')
         api.Secret = type('Secret', (), {})
@@ -1147,7 +1090,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions verify the requested defaults and migration behavior.
-
         """
         from dataclasses import make_dataclass
 
@@ -1218,7 +1160,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions fail for missing, duplicate or misplaced registrations.
-
         """
         expected = {
             'fortianalyzer_api', 'fortianalyzer_system', 'fortianalyzer_license',
@@ -1256,7 +1197,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions verify parser, callback and plugin object identity.
-
         """
         program = compile(
             'from cmk_addons.plugins.fortianalyzer.agent_based.fortianalyzer import '
@@ -1282,7 +1222,6 @@ class PackageTests(unittest.TestCase):
 
         Output:
             None; assertions fail for broken exports or duplicate registrations.
-
         """
         for module in CHECK_MODULES:
             if module is legacy_checks:
@@ -1300,43 +1239,6 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             getattr(legacy_checks, 'unknown_legacy_attribute')
 
-    def test_reproducible_package_and_manifest(self):
-        """
-        Verify reproducible package and manifest.
-
-        Input:
-            Test fixtures and mocks defined by this test case.
-
-        Output:
-            None; assertions fail if the expected behavior is not met.
-
-        """
-        path = builder.build()
-        self.assertEqual(path.name, f'check_fortianalyzer-{builder.VERSION}.mkp')
-        with tarfile.open(path, 'r:gz') as outer:
-            metadata = json.load(outer.extractfile('info.json'))
-            self.assertEqual(metadata['version'], builder.VERSION)
-            self.assertEqual(metadata['version.min_required'], '2.4.0')
-            self.assertEqual(metadata['version.usable_until'], '2.5.99')
-            self.assertEqual(metadata['name'], 'check_fortianalyzer')
-            self.assertEqual(metadata['title'], 'FortiAnalyzer')
-            self.assertEqual(metadata['author'], 'Mayuran Asairatnam')
-            self.assertEqual(metadata, ast.literal_eval(outer.extractfile('info').read().decode()))
-            with tarfile.open(fileobj=io.BytesIO(outer.extractfile('cmk_addons_plugins.tar').read())) as inner:
-                self.assertEqual(inner.getnames(), metadata['files']['cmk_addons_plugins'])
-                self.assertEqual(metadata['num_files'], len(inner.getnames()))
-                expected_modules = {
-                    'fortianalyzer/agent_based/' + Path(module.__file__).name
-                    for module in CHECK_MODULES
-                } | {'fortianalyzer/lib/common.py'}
-                self.assertTrue(expected_modules.issubset(inner.getnames()))
-                self.assertIn('fortianalyzer/agent_based/fortianalyzer.py', inner.getnames())
-                self.assertEqual(inner.getmember('fortianalyzer/libexec/agent_fortianalyzer').mode, 0o755)
-                self.assertFalse(any('fortimanager' in name or '__pycache__' in name for name in inner.getnames()))
-        previous = path.read_bytes()
-        builder.build()
-        self.assertEqual(previous, path.read_bytes())
-
 
 class GraphTests(unittest.TestCase):
     """
@@ -1350,7 +1252,6 @@ class GraphTests(unittest.TestCase):
 
     Output:
         GraphTests instance.
-
     """
     def graphs(self, family=FAMILY):
         """
@@ -1361,7 +1262,6 @@ class GraphTests(unittest.TestCase):
 
         Output:
             Graph declarations extracted without importing the Checkmk graphing API.
-
         """
         tree = ast.parse((family / 'graphing' / (family.name + '.py')).read_text())
         graphs = {}
@@ -1387,7 +1287,6 @@ class GraphTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         graphs = self.graphs()
         metric_tree = ast.parse((FAMILY / 'graphing' / (FAMILY.name + '.py')).read_text())
@@ -1411,6 +1310,12 @@ class GraphTests(unittest.TestCase):
     def assert_unique_graph_and_metric_definition_names(self, paths):
         """
         Verify unique graph, metric and perfometer names across given files.
+
+        Input:
+            Paths to graphing modules.
+
+        Output:
+            Assertions detect duplicate graph, metric and perfometer names.
         """
         names = {'Graph': set(), 'Metric': set(), 'Perfometer': set()}
         for path in paths:
@@ -1421,12 +1326,33 @@ class GraphTests(unittest.TestCase):
                     names[node.func.id].add(name)
 
     def test_unique_graph_and_metric_definition_names(self):
+        """
+        Check that FortiAnalyzer graph and metric identifiers are unique.
+
+        Input:
+            FortiAnalyzer graphing definitions.
+
+        Output:
+            Each registration name is unique within its type.
+        """
         self.assert_unique_graph_and_metric_definition_names([
             FAMILY / 'graphing' / 'fortianalyzer.py',
         ])
 
     def test_both_packages_have_unique_graph_and_metric_definition_names(self):
-        other = ROOT.parent / 'check_fortimanager' / 'cmk_addons_plugins' / 'fortimanager' / 'graphing' / 'fortimanager.py'
+        """
+        Detect registration conflicts when FortiManager is installed alongside FortiAnalyzer.
+
+        Input:
+            FortiAnalyzer and FortiManager graphing definitions when both are available.
+
+        Output:
+            The two plug-ins register distinct names within each definition type.
+        """
+        graph = Path('cmk_addons_plugins/fortimanager/graphing/fortimanager.py')
+        other = ROOT.parent / 'checkmk_fortimanager' / graph
+        if not other.is_file():
+            other = ROOT.parent / 'check_fortimanager' / graph
         if not other.is_file():
             self.skipTest('Optional sibling FortiManager project is not available')
         self.assert_unique_graph_and_metric_definition_names([
@@ -1443,7 +1369,6 @@ class LogVolumeTests(unittest.TestCase):
 
     Output:
         LogVolumeTests instance.
-
     """
     def fixture(self):
         """
@@ -1454,7 +1379,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             CLI response string containing representative volume values.
-
         """
         today = datetime.now(timezone.utc).date().isoformat()
         return (f"FAZ # diagnose fortilogd logvol-adom all\n{today} 2026-07-20 average\n"
@@ -1470,7 +1394,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         rows = agent.parse_logvolume(self.fixture())
         self.assertEqual(rows['root']['gb_day'], 0)
@@ -1487,7 +1410,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for text in ('Permission denied', self.fixture().replace('3.15 MB', '-3.15 MB'),
                      self.fixture().replace('3.15 MB', 'NaN MB'), self.fixture() + "adom 'broken':\n",
@@ -1504,7 +1426,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with patch.object(agent.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0, stdout=self.fixture())) as run:
             result = agent.collect_logvolume('faz.example', 'monitor', '/site/key', known_hosts='/site/hosts', excluded=['root'])
@@ -1533,7 +1454,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = {'logvolume': {'data': agent.parse_logvolume(self.fixture())}}
         self.assertEqual(list(logvolume_checks.discover_logvolume(data)), [])
@@ -1558,7 +1478,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         import paramiko
         from unittest.mock import MagicMock
@@ -1599,7 +1518,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         import paramiko
         from unittest.mock import MagicMock
@@ -1629,7 +1547,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         section = {'adoms': {'data': {'root': {'logs_per_second': 17.7, 'devices': 9, 'vdoms': 11}}},
                    'logvolume': {'data': {'root': {
@@ -1661,7 +1578,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         import paramiko
         from unittest.mock import MagicMock
@@ -1694,7 +1610,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         text = ("CH-FAZ-001 # diagnose fortilogd logvol-adom all\r\n"
                 "\x1b[0m2026-10-11 2026-10-10 2026-10-09 2026-10-08 2026-10-07 2026-10-06 2026-10-05    average\r\n"
@@ -1716,7 +1631,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         import paramiko
         from unittest.mock import MagicMock
@@ -1742,7 +1656,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         api = types.ModuleType('cmk.utils.password_store')
         from unittest.mock import MagicMock
@@ -1766,7 +1679,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         data = {'adoms': {'data': {'root': {'logs_per_second': 27.6, 'devices': 9, 'vdoms': 11, 'missing_vdoms': 3}}}}
         for check in (lambda params: adoms_checks.check_adoms('root', params, data),
@@ -1790,7 +1702,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with self.assertRaises(TypeError):
             max(check_types.State.OK, check_types.State.WARN)
@@ -1808,7 +1719,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         day = datetime.now(timezone.utc).date().isoformat()
         cli = (f'{day} 2026-07-20 average\n'
@@ -1844,7 +1754,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with patch.object(agent, 'Client', return_value=FakeClient()), \
                 patch.object(agent, 'collect_logvolume_password', return_value={'data': {}}) as ssh, \
@@ -1866,7 +1775,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         with patch.object(agent, 'Client', return_value=FakeClient()), \
                 patch.object(agent, 'collect_logvolume_password', return_value={'data': {}}) as ssh, \
@@ -1885,7 +1793,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         for stderr, expected in (
             ('Host key verification failed.', 'Host key missing'),
@@ -1912,7 +1819,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         output = io.StringIO()
         with patch.object(agent, 'Client', return_value=FakeClient()), \
@@ -1936,7 +1842,6 @@ class LogVolumeTests(unittest.TestCase):
 
         Output:
             None; assertions fail if the expected behavior is not met.
-
         """
         section = {'adoms': {'data': {'root': {'logs_per_second': 14.9, 'devices': 9, 'vdoms': 11, 'missing_vdoms': 3}}}}
         results = list(adoms_checks.check_adoms('root', NO_LEVELS, section))
@@ -1952,9 +1857,24 @@ class LogVolumeTests(unittest.TestCase):
 class AuthenticationTests(unittest.TestCase):
     """
     Authentication migration, request lifecycle and safe secret transport.
+
+    Input:
+        The test method selected by the unittest runner.
+
+    Output:
+        An AuthenticationTests instance for the selected test.
     """
 
     def migrate(self, value):
+        """
+        Run the rule migration with the supplied saved settings.
+
+        Input:
+            Saved rule parameters.
+
+        Output:
+            The migrated authentication settings.
+        """
         tree = ast.parse((FAMILY / 'rulesets/special_agent.py').read_text())
         namespace = {}
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
@@ -1964,6 +1884,15 @@ class AuthenticationTests(unittest.TestCase):
         return namespace['migrate_password_fields'](value)
 
     def test_migration_preserves_credentials_method_and_options(self):
+        """
+        Verify that migrating a flat rule retains its credentials, method and options.
+
+        Input:
+            Legacy authentication fields and saved rule options.
+
+        Output:
+            Migration retains the method, secret and unrelated settings.
+        """
         secret = ('cmk_postprocessed', 'stored_password', ('uuid', 'entry'))
         for method, explicit in (('password', False), ('password', True), ('token', True)):
             with self.subTest(method=method, explicit=explicit):
@@ -1982,6 +1911,15 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(self.migrate(migrated), migrated)
 
     def test_nested_credentials_are_preserved(self):
+        """
+        Check that migration leaves nested credentials unchanged.
+
+        Input:
+            A rule using the nested authentication structure.
+
+        Output:
+            Migration preserves the existing credentials.
+        """
         for auth in (('password', {'user': 'monitor', 'password': ('store', 'entry')}),
                      ('token', ('store', 'token'))):
             rule = {'authentication': auth, 'exclude_adoms': ['custom']}
@@ -1989,10 +1927,37 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIsNone(self.migrate(None))
 
     class Secret:
+        """
+        Detect accidental conversion of a secret reference to plain text.
+
+        Input:
+            A simulated credential reference.
+
+        Output:
+            An opaque object for testing secret handling.
+        """
         def __str__(self):
+            """
+            Fail the test if command construction tries to stringify a secret.
+
+            Input:
+                A simulated Checkmk secret.
+
+            Output:
+                Raises AssertionError on attempted string conversion.
+            """
             raise AssertionError('Secret must not be expanded into argv')
 
     def command_args(self, params):
+        """
+        Build the agent arguments with a simulated Checkmk host and command API.
+
+        Input:
+            Rule parameters and a simulated Checkmk host.
+
+        Output:
+            The generated special-agent arguments.
+        """
         api = types.ModuleType('cmk.server_side_calls.v1')
         api.Secret = self.Secret
         api.SpecialAgentCommand = lambda **kwargs: types.SimpleNamespace(**kwargs)
@@ -2006,6 +1971,15 @@ class AuthenticationTests(unittest.TestCase):
         return command.command_arguments
 
     def test_both_methods_forward_secret_objects_without_expansion(self):
+        """
+        Check that both login methods pass secret objects through unchanged.
+
+        Input:
+            Password and token rules with opaque secrets.
+
+        Output:
+            Both commands preserve the original secret objects.
+        """
         secret = self.Secret()
         for nested in (False, True):
             for method in ('password', 'token'):
@@ -2024,6 +1998,15 @@ class AuthenticationTests(unittest.TestCase):
                         self.assertNotIn('--api-token-id', args)
 
     def test_plaintext_secrets_and_invalid_methods_are_rejected(self):
+        """
+        Reject unsupported authentication methods and unwrapped credentials.
+
+        Input:
+            Unsupported login methods and plaintext credentials.
+
+        Output:
+            The command builder rejects invalid settings.
+        """
         for method in ('password', 'token'):
             credentials = 'plaintext' if method == 'token' else {'user': 'u', 'password': 'plaintext'}
             with self.subTest(method=method), self.assertRaises(TypeError):
@@ -2034,6 +2017,15 @@ class AuthenticationTests(unittest.TestCase):
             self.command_args({'authentication': ('password', {'user': '', 'password': self.Secret()})})
 
     def test_bearer_header_on_jsonrpc_and_gui_without_session(self):
+        """
+        Verify that token requests use the bearer header without session cookies or IDs.
+
+        Input:
+            A token client with a stale session and simulated JSON-RPC and GUI calls.
+
+        Output:
+            Requests use the bearer token without cookies or session IDs.
+        """
         transport = TransportTests()
         client = transport.client({'result': [{'status': {'code': 0}, 'data': {}}]})
         client.api_token = 'test-token'
@@ -2052,12 +2044,30 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIsNone(client.session)
 
     def test_invalid_tokens_are_rejected_without_echoing_secret(self):
+        """
+        Check that invalid token diagnostics omit the supplied secret.
+
+        Input:
+            Malformed bearer tokens.
+
+        Output:
+            Validation fails without revealing the token.
+        """
         for token in ('', 'secret\r\nInjected: header', 'secret space', 'secret\x00', 'sëcret'):
             with self.subTest(token=repr(token)), self.assertRaises(agent.APIError) as error:
                 agent.Client('faz.example', api_token=token)
             self.assertEqual(str(error.exception), 'Invalid API token')
 
     def test_token_collector_skips_gui_login_logout_and_preserves_partial_failures(self):
+        """
+        Verify that token collection skips GUI login and logout while retaining partial results.
+
+        Input:
+            A token-authenticated collection with a failing endpoint.
+
+        Output:
+            The collector skips session and GUI requests and preserves successful data.
+        """
         from unittest.mock import Mock
         client = FakeClient({'/gui/sys/license': 'HTTP 400',
                              '/gui/sys/resource/realtime': 'HTTP 400',
@@ -2077,6 +2087,15 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn('logs_per_second', data['adoms']['data']['production / 7.4'])
 
     def test_main_resolves_both_reference_types_in_process(self):
+        """
+        Check that the agent resolves password and token references at runtime.
+
+        Input:
+            Password and token references with simulated lookup results.
+
+        Output:
+            The agent resolves each reference in its own process.
+        """
         for method, flag in (('password', '--password-id'), ('token', '--api-token-id')):
             with self.subTest(method=method):
                 client = FakeClient()
@@ -2094,6 +2113,15 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertNotIn('resolved-secret', output.getvalue())
 
     def test_token_with_ssh_silently_skips_collection(self):
+        """
+        Verify that token mode skips SSH collection even when enabled.
+
+        Input:
+            A token rule with SSH enabled.
+
+        Output:
+            The collector skips SSH without a spurious failure.
+        """
         client = FakeClient()
         client.api_token = 'test-token'
         output = io.StringIO()
@@ -2108,6 +2136,15 @@ class AuthenticationTests(unittest.TestCase):
         self.assertNotIn('test-token', output.getvalue())
 
     def test_gui_services_are_not_discovered_for_token_authentication(self):
+        """
+        Exclude GUI-dependent services from discovery in token mode.
+
+        Input:
+            Token-mode data without GUI sections.
+
+        Output:
+            Discovery omits GUI-dependent services.
+        """
         client = FakeClient()
         client.api_token = 'test-token'
         data = agent.collect(client, None, None)
@@ -2127,18 +2164,45 @@ class AuthenticationTests(unittest.TestCase):
         self.assertTrue(list(adoms_checks.discover_adoms(data)))
 
     def test_token_commands_ignore_saved_ssh_settings(self):
+        """
+        Ensure saved SSH options do not appear in token-mode commands.
+
+        Input:
+            A saved token rule with SSH options.
+
+        Output:
+            The command omits SSH arguments.
+        """
         args = self.command_args({'authentication': ('token', self.Secret()),
                                   'ssh_logvolume': {'port': 2222}})
         self.assertNotIn('--ssh-logvolume', args)
         self.assertNotIn('--ssh-port', args)
 
     def test_cli_rejects_missing_or_conflicting_credentials(self):
+        """
+        Reject missing or mutually exclusive command-line credentials.
+
+        Input:
+            Missing or mutually exclusive credential arguments.
+
+        Output:
+            The command-line parser rejects the invocation.
+        """
         for options in ([], ['--password-stdin'], ['--password-id', 'ref', '--api-token-id', 'other']):
             with self.subTest(options=options), patch('sys.stderr', io.StringIO()), \
                     self.assertRaises(SystemExit):
                 agent.main(['--address', 'faz.example'] + options)
 
     def test_reference_failure_never_leaks_secret_or_reference(self):
+        """
+        Check that lookup errors reveal neither the secret nor its reference.
+
+        Input:
+            A failed password-store lookup.
+
+        Output:
+            Diagnostics hide the secret and its reference.
+        """
         output, errors = io.StringIO(), io.StringIO()
         with patch.object(agent, 'password_from_reference', side_effect=ValueError('sensitive')), \
                 patch('sys.stdout', output), patch('sys.stderr', errors):
@@ -2150,4 +2214,3 @@ class AuthenticationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
