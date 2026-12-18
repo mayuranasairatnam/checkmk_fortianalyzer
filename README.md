@@ -6,7 +6,7 @@
 
 ---
 
-Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.0**
+Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.1**
 
 Monitor FortiAnalyzer through a native special agent without an appliance agent.
 Choose **Admin user** for full scope plus optional SSH volume, or **API user** for system information and ADOM log rates using a token.
@@ -26,6 +26,7 @@ Monitor system information, ADOM log rates and API health. Admin user mode also 
 | FortiAnalyzer System Platform Type | Yes | Yes |
 | FortiAnalyzer System Max Number of Admin Domains | Yes | Yes |
 | FortiAnalyzer ADOM &lt;Name&gt; Log Metrics — rate, devices, VDOMs | Yes | Yes |
+| FortiAnalyzer ADOM &lt;Name&gt; Archive Retention | Discovery rule | Discovery rule |
 | FortiAnalyzer Total Log Metrics — aggregate rate | Yes | Yes |
 | FortiAnalyzer API — query status | Yes | Yes |
 | FortiAnalyzer Device License | Yes | Not collected |
@@ -55,9 +56,14 @@ See [installation](docs/installation.md) for the exact fields and defaults,
 [authentication](docs/authentication.md) for account permissions, and
 [monitoring](docs/monitoring.md) for services and thresholds.
 
+Verify ADOM access and compare log rates with the appliance after discovery.
+
 ## Compatibility and validation
 
-The MKP declares compatibility with Checkmk **2.4 and 2.5**. The available GUI and SSH data depends on firmware and account permissions. Verify ADOM access and compare log rates with the appliance after discovery.
+- **Checkmk:** 2.4 and 2.5
+- **Requirements:** Python 3. SSH password authentication requires Paramiko.
+- **Compatibility:** GUI and SSH data availability depends on firmware, ADOM access and account permissions.
+- **Validation:** The plugin includes automated offline tests. The maintainer verified it in Checkmk using a real device or live service.
 
 ## Tested environments
 

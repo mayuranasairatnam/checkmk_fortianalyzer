@@ -101,6 +101,7 @@ endpoints are queried:
 | `/cgi-bin/module/flatui_proxy` | `get` | `/gui/sys/resource/realtime` | Admin user only |
 | `/jsonrpc` | `get` | `/dvmdb/adom` | Both methods |
 | `/jsonrpc` | `get` | `/logview/adom/<URL-encoded ADOM>/logstats`, `apiver=3` | Both methods |
+| `/jsonrpc` | `get` | `/logview/adom/<URL-encoded ADOM>/logfiles/state`, `apiver=3` | Both methods, positive archive target |
 | `/jsonrpc` | `exec` | `/sys/logout` | Admin user only |
 
 JSON-RPC uses `params`, `id` and `jsonrpc`. Admin user adds the login session;
@@ -110,7 +111,7 @@ API user adds the Bearer header and no session. Logstats requests include `apive
 
 Standard responses must contain `status.code = 0`. The documented Logview v3
 response may contain a single `result` object with `data` and no `status`.
-This exception applies only to logstats; explicit API errors are still rejected.
+This exception applies to logstats and archive file lists. Explicit API errors are still rejected.
 Result lists are supported as well.
 
 GUI proxy endpoints depend on firmware. The tested firmware versions are listed

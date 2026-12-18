@@ -3,8 +3,11 @@ FortiAnalyzer: ADOM discovery and monitoring checks.
 """
 
 import math
+import time
+from collections import Counter
+from datetime import date
 
-from cmk.agent_based.v2 import CheckPlugin, Metric, Result, Service, State, check_levels
+from cmk.agent_based.v2 import CheckPlugin, Metric, Result, Service, State, check_levels, get_value_store
 
 from ..lib.common import count, discover_single, number, source
 from .fortianalyzer_logvolume import check_logvolume
@@ -162,6 +165,89 @@ def check_total_rates(params, section):
     yield from check_lograte(params, total)
 
 
+def check_archive(archive):
+    """
+    Compare archive age with the target after an initial observation period.
+
+    Input:
+        archive: Minimum age and oldest file date for one ADOM.
+
+    Output:
+        Archive age and state or UNKNOWN when the file list is unavailable.
+
+    """
+    if archive.get('error'):
+        yield Result(state=State.UNKNOWN, summary='Archive metadata unavailable', details=archive['error'])
+        return
+    if archive['days'] == 0:
+        yield Result(state=State.OK, summary='ADOM archive retention set to 0 hours')
+        return
+    today = date.today().toordinal()
+    store = get_value_store()
+    first = store.get('archive_first_day', today)
+    oldest = archive.get('oldest')
+    if oldest:
+        try:
+            start = date.fromisoformat(oldest).toordinal()
+            if start > today:
+                raise ValueError
+        except (TypeError, ValueError):
+            yield Result(state=State.UNKNOWN, summary='Invalid archive start date')
+            return
+        first = min(first, start)
+        age = today - start
+        yield Metric('faz_archive_days', age)
+        message = f'Oldest archive: {oldest} ({age} days)'
+    else:
+        age = 0
+        message = 'No archived logs'
+    store['archive_first_day'] = first
+    target = archive['days']
+    if today - first < target:
+        yield Result(state=State.OK, summary=f'{message}, building up to {target} days')
+    else:
+        yield Result(state=State.WARN if age < target else State.OK, summary=f'{message}, target: {target} days')
+
+
+def discover_adom_archive(params, section):
+    """Select archive services from ADOMs already in the agent's monitoring scope."""
+    mode = params.get('mode')
+    names = {name for name in params.get('adoms', []) if name.strip()}
+    if mode == 'all':
+        yield from discover_adoms(section)
+    elif mode == 'include':
+        yield from (service for service in discover_adoms(section) if service.item in names)
+    elif mode == 'exclude' and names:
+        yield from (service for service in discover_adoms(section) if service.item not in names)
+
+
+def check_adom_archive(item, section):
+    """
+    Check archive retention for one ADOM independently of log rate and SSH volume.
+
+    Input:
+        item: Name of the monitored ADOM.
+        section: Parsed FortiAnalyzer data containing archive metadata by ADOM.
+
+    Output:
+        Yields the retention status and, when available, the archive age in days.
+        Missing archive data for the ADOM yields UNKNOWN.
+
+    """
+    archive = section.get('archives', {}).get(item)
+    if archive is None:
+        yield Result(state=State.UNKNOWN, summary='Archive data unavailable for this ADOM')
+        return
+    yield from check_archive(archive)
+
+
+check_plugin_fortianalyzer_adom_archive = CheckPlugin(
+    name='fortianalyzer_adom_archive', sections=['fortianalyzer'],
+    service_name='FortiAnalyzer ADOM %s Archive Retention',
+    discovery_function=discover_adom_archive, check_function=check_adom_archive,
+    discovery_ruleset_name='fortianalyzer_adom_archive_discovery', discovery_default_parameters={})
+
+
 def check_adoms(item, params, section):
     """
     Evaluate ADOMs and report monitoring results.
@@ -209,3 +295,91 @@ check_plugin_fortianalyzer_total = CheckPlugin(
     discovery_function=discover_single, check_function=check_total,
     check_ruleset_name='fortianalyzer_total_lograte', check_default_parameters={
         'upper': ('no_levels', None), 'lower': ('no_levels', None)})
+
+
+def last_logs(section):
+    """
+    Build Last Log service items for devices in each ADOM.
+
+    Input:
+        section: Parsed FortiAnalyzer data with device names and log timestamps by ADOM.
+
+    Output:
+        A dictionary mapping each service item to a (serial, timestamp) pair.
+        Serial numbers distinguish duplicate device names within an ADOM.
+
+    """
+    data, error = source(section, 'adoms')
+    result = {}
+    if error:
+        return result
+    for adom, entry in data.items():
+        if not isinstance(entry, dict) or entry.get('error'):
+            continue
+        logs = entry.get('last_logs', {})
+        names = entry.get('device_names', {})
+        counts = Counter(names.get(serial, serial) for serial in logs)
+        for serial, timestamp in logs.items():
+            name = names.get(serial, serial)
+            if counts[name] > 1:
+                name = f'{name} [{serial}]'
+            result[f'{adom} / {name}'] = (serial, timestamp)
+    return result
+
+
+def discover_last_log(params, section):
+    """
+    Discover Last Log services by matching exact serial numbers regardless of case.
+
+    Input:
+        params: Lists of serial numbers to include or exclude. Exclusions take precedence.
+        section: Parsed FortiAnalyzer data with device names and log timestamps by ADOM.
+
+    Output:
+        Yields one service per matching device. An exclusion list alone selects all
+        other devices. Two empty lists yield no services.
+
+    """
+    included = {value.strip().upper() for value in params.get('include_serials', []) if value.strip()}
+    excluded = {value.strip().upper() for value in params.get('exclude_serials', []) if value.strip()}
+    if not included and not excluded:
+        return
+    for item, (serial, _) in sorted(last_logs(section).items()):
+        if serial.upper() not in excluded and (not included or serial.upper() in included):
+            yield Service(item=item)
+
+
+def check_last_log(item, params, section):
+    """
+    Check the age of the latest log across a device's VDOMs.
+
+    Input:
+        item: ADOM and device identifier.
+        params: Upper age thresholds in seconds.
+        section: Parsed agent data for the registered section.
+
+    Output:
+        Log age, CRIT for missing measurements or UNKNOWN for unavailable sources and clock errors.
+
+    """
+    record = last_logs(section).get(item)
+    if record is None:
+        yield Result(state=State.UNKNOWN, summary='Log source unavailable or renamed')
+        return
+    serial, timestamp = record
+    if not timestamp:
+        yield Result(state=State.CRIT, summary=f'Log reception DOWN - Last log age: N/A ({serial})')
+        return
+    now = time.time()
+    if timestamp > now:
+        yield Result(state=State.UNKNOWN, summary='Last log is in the future, check clock synchronization')
+        return
+    yield from check_levels(int(now - timestamp), levels_upper=params.get('levels'), metric_name='faz_last_log_age',
+                            label='Last log age', render_func=lambda value: f'{value:.0f} s')
+
+
+check_plugin_fortianalyzer_last_log = CheckPlugin(
+    name='fortianalyzer_last_log', sections=['fortianalyzer'], service_name='FortiAnalyzer Last Log %s',
+    discovery_function=discover_last_log, check_function=check_last_log,
+    discovery_ruleset_name='fortianalyzer_last_log_discovery', discovery_default_parameters={},
+    check_ruleset_name='fortianalyzer_last_log', check_default_parameters={'levels': ('fixed', (86400, 86401))})

@@ -171,7 +171,7 @@ except ImportError:
     api = types.ModuleType('cmk.agent_based.v2')
     for name, value in {'AgentSection': Record, 'CheckPlugin': Record, 'Metric': Metric,
                         'Result': Result, 'Service': Record, 'State': State,
-                        'check_levels': check_levels, 'render': types.SimpleNamespace(
+                        'get_value_store': dict, 'check_levels': check_levels, 'render': types.SimpleNamespace(
                             percent=lambda v: f'{v:.1f}%', bytes=lambda v: f'{v} B')}.items():
         setattr(api, name, value)
     for name in ('cmk', 'cmk.agent_based'):
@@ -353,6 +353,169 @@ class LogstatsTests(unittest.TestCase):
             None; assertions fail if the expected behavior is not met.
         """
         self.assertEqual(agent.logstats_data(STATS), {'logs_per_second': 17.75, 'devices': 2, 'vdoms': 4})
+
+    def test_last_log_without_filters(self):
+        """
+        Verify Last Log discovery with empty or nonmatching serial number filters.
+
+        Input:
+            A single device, serial number filters and a simulated ADOM timeout.
+
+        Output:
+            None. Assertions verify that empty filters discover no services, an
+            exclusion list keeps unlisted devices and a timeout prevents discovery
+            and yields UNKNOWN for an existing service.
+        """
+        data = {'adoms': {'data': {'root': {'last_logs': {'FAC1': None}}}}}
+        for params in ({}, {'include_serials': [], 'exclude_serials': []}):
+            services = list(adoms_checks.discover_last_log(params, data))
+            self.assertEqual(services, [])
+        self.assertEqual(list(adoms_checks.discover_last_log({'include_serials': ['FAC2']}, data)), [])
+        self.assertEqual([s.item for s in adoms_checks.discover_last_log({'exclude_serials': ['FAC2']}, data)],
+                         ['root / FAC1'])
+        failed = {'adoms': {'error': 'Timeout'}}
+        self.assertEqual(list(adoms_checks.discover_last_log({'include_serials': ['FAC1']}, failed)), [])
+        self.assertEqual(next(adoms_checks.check_last_log('root / FAC1', {}, failed)).state, State.UNKNOWN)
+
+    def test_named_log_discovery(self):
+        """
+        Verify Last Log discovery and status for devices selected by serial number.
+
+        Input:
+            Device records, serial number filters and a mocked clock.
+
+        Output:
+            None. Assertions cover duplicate names, filter precedence, timestamp
+            fallback, log age thresholds and missing logs.
+        """
+        stats = agent.logstats_data({'devs': [
+            {'devid': 'FAC1', 'devname': 'auth', 'vdoms': [
+                {'lograte': 0, 'last-log-timestamp': 0, 'last-log-time': '2024-03-25 10:53:20 +0800'}]},
+            {'devid': 'FAC2', 'devname': 'standby', 'vdoms': [
+                {'lograte': 0, 'last-log-timestamp': 'N/A', 'last-log-time': 'N/A'}]},
+        ]})
+        data = {'adoms': {'data': {'root': stats}}}
+        only = {'include_serials': ['fac2']}
+        self.assertEqual([s.item for s in adoms_checks.discover_last_log(only, data)], ['root / standby'])
+        params = {'include_serials': ['fac1', 'FAC2'], 'exclude_serials': ['FAC2']}
+        self.assertEqual([s.item for s in adoms_checks.discover_last_log(params, data)], ['root / auth'])
+        defaults = adoms_checks.check_plugin_fortianalyzer_last_log.check_default_parameters
+        for age, expected in ((86399, State.OK), (86400, State.WARN), (86401, State.CRIT)):
+            with patch.object(adoms_checks.time, 'time', return_value=1711335200 + age):
+                self.assertEqual(next(adoms_checks.check_last_log('root / auth', defaults, data)).state, expected)
+        with patch.object(adoms_checks.time, 'time', return_value=1711335250):
+            self.assertEqual(metrics(list(adoms_checks.check_last_log('root / auth', {}, data))),
+                             {'faz_last_log_age': 50})
+        with patch.object(adoms_checks.time, 'time', return_value=1711421601):
+            self.assertEqual(metrics(list(adoms_checks.check_last_log('root / auth', {}, data))),
+                             {'faz_last_log_age': 86401})
+        missing = next(adoms_checks.check_last_log('root / standby', {}, data))
+        self.assertEqual(missing.state, State.CRIT)
+        self.assertIn('Log reception DOWN - Last log age: N/A', missing.summary)
+        stats['device_names']['FAC2'] = 'auth'
+        self.assertEqual(len(adoms_checks.last_logs(data)), 2)
+        self.assertEqual(agent.log_timestamp({'last-log-timestamp': '1711335200000'}), 1711335200)
+
+    def test_archive_discovery_is_opt_in(self):
+        """Archive selection must not affect log metrics or restore excluded ADOMs."""
+        plugin = adoms_checks.check_plugin_fortianalyzer_adom_archive
+        data = {'adoms': {'data': {'root': {}, 'test': {}}, 'excluded': ['hidden']}}
+        for params, expected in (
+            (plugin.discovery_default_parameters, []),
+            ({'mode': 'all'}, ['root', 'test']),
+            ({'mode': 'include', 'adoms': ['root', 'hidden']}, ['root']),
+            ({'mode': 'exclude', 'adoms': ['test']}, ['root']),
+            ({'mode': 'include', 'adoms': ['ROOT']}, []),
+            ({'mode': 'include'}, []),
+            ({'mode': 'exclude', 'adoms': []}, []),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual([s.item for s in plugin.discovery_function(params, data)], expected)
+        self.assertEqual([s.item for s in adoms_checks.discover_adoms(data)], ['root', 'test'])
+        self.assertEqual(list(plugin.discovery_function({'mode': 'all'}, {'adoms': {'error': 'Timeout'}})), [])
+
+    def test_automatic_archive_targets(self):
+        """
+        Verify that each ADOM's file retention policy sets its archive target.
+
+        Input:
+            Two simulated ADOMs with file retention periods of 168 and 8760 hours.
+            The second ADOM also has a separate database retention policy.
+
+        Output:
+            None. Assertions verify targets of 7 and 365 days, discovery of both
+            archive services and separate metrics for archive age and log rate.
+        """
+        files = [{'starttime': '2020-01-01 00:00:00'}]
+        client = FakeClient({
+            '/dvmdb/adom': [{'name': 'empty', 'log_file_retention_hours': '168'},
+                            {'name': 'production / 7.4', 'log_file_retention_hours': 8760,
+                             'log_db_retention_hours': 720}],
+            '/logview/adom/empty/logfiles/state': [],
+            '/logview/adom/production%20%2F%207.4/logfiles/state': [
+                {'vdom-file-list': [{'logfile-list': {'tlog': {'files': files}}}]}],
+        })
+        data = section(client)
+        self.assertEqual(data['archives']['empty']['days'], 7)
+        self.assertEqual(data['archives']['production / 7.4']['days'], 365)
+        plugin = adoms_checks.check_plugin_fortianalyzer_adom_archive
+        self.assertEqual([s.item for s in plugin.discovery_function({'mode': 'all'}, data)], ['empty', 'production / 7.4'])
+        log_results = list(adoms_checks.check_adoms('production / 7.4', {}, data))
+        self.assertNotIn('faz_archive_days', metrics(log_results))
+        results = list(plugin.check_function('production / 7.4', data))
+        self.assertNotIn('logs_per_second', metrics(results))
+        self.assertIn('faz_archive_days', metrics(results))
+        self.assertTrue(any('target: 365 days' in getattr(r, 'summary', '') for r in results))
+
+    def test_missing_and_zero_archive_targets(self):
+        """
+        Verify archive checks when the retention target is zero or missing.
+
+        Input:
+            A fake client with one ADOM set to zero retention hours and another
+            without a retention setting.
+
+        Output:
+            None. Assertions verify that no archive files are queried, zero hours
+            yields OK and a missing target or ADOM yields UNKNOWN for the archive
+            check. Log rate monitoring remains unaffected.
+        """
+        client = FakeClient({'/dvmdb/adom': [{'name': 'empty', 'log_file_retention_hours': 0},
+                                             {'name': 'production / 7.4'}]})
+        data = section(client)
+        self.assertFalse(any(url.endswith('/logfiles/state') for url, _ in client.calls))
+        self.assertEqual(next(adoms_checks.check_archive(data['archives']['empty'])).state, State.OK)
+        results = list(adoms_checks.check_adoms('production / 7.4', {}, data))
+        self.assertNotIn(State.UNKNOWN, states(results))
+        self.assertEqual(metrics(results)['logs_per_second'], 17.75)
+        for item in ('production / 7.4', 'removed'):
+            self.assertEqual(next(adoms_checks.check_adom_archive(item, data)).state, State.UNKNOWN)
+
+    def test_log_age_and_retention(self):
+        """
+        Check VDOM timestamp selection and archive retention.
+
+        Input:
+            Two VDOMs, dated archive files and a newly observed ADOM.
+
+        Output:
+            The newest log and oldest archive determine the respective ages.
+        """
+        stats = agent.logstats_data({'devs': [{'devid': 'FG1', 'vdoms': [
+            {'lograte': 0, 'last-log-timestamp': 100}, {'lograte': 1, 'last-log-timestamp': 200}]}]})
+        data = {'adoms': {'data': {'root': stats}}}
+        item = next(adoms_checks.discover_last_log({'include_serials': ['FG1']}, data)).item
+        self.assertEqual(item, 'root / FG1')
+        with patch.object(adoms_checks.time, 'time', return_value=250):
+            self.assertEqual(metrics(list(adoms_checks.check_last_log(item, {}, data))), {'faz_last_log_age': 50})
+        files = [{'starttime': '2021-01-01 00:00:00'}, {'starttime': '2020-01-01 00:00:00'}]
+        oldest = agent.oldest_archive([{'vdom-file-list': [{'logfile-list': {'tlog': {'files': files}}}]}])
+        self.assertEqual(oldest, '2020-01-01')
+        archive = {'days': 30, 'oldest': None}
+        with patch.object(adoms_checks, 'get_value_store', return_value={}):
+            self.assertEqual(next(adoms_checks.check_archive(archive)).state, check_types.State.OK)
+            list(adoms_checks.check_archive(dict(archive, oldest=oldest)))
+            self.assertEqual(next(adoms_checks.check_archive(archive)).state, check_types.State.WARN)
 
     def test_empty_and_real_zero_are_valid(self):
         """
@@ -921,9 +1084,9 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(body['params'], [{'url': '/logview/adom/root/logstats', 'apiver': 3}])
         self.assertEqual(body['jsonrpc'], '2.0')
 
-    def test_missing_status_only_allowed_for_logstats(self):
+    def test_missing_status_for_logview(self):
         """
-        Verify missing status only allowed for logstats.
+        Verify status handling for Log View and system requests.
 
         Input:
             Test fixtures and mocks defined by this test case.
@@ -934,6 +1097,11 @@ class TransportTests(unittest.TestCase):
         client = self.client({'result': {'data': STATS}})
         with self.assertRaises(agent.APIError):
             client.call('/sys/status')
+        path = '/logview/adom/root/logfiles/state'
+        client = self.client({'result': {'device-file-list': []}})
+        self.assertEqual(client.call(path, apiver=3), [])
+        with self.assertRaises(agent.APIError):
+            self.client({'result': {}}).call(path, apiver=3)
 
     def test_explicit_errors_are_never_success(self):
         """
@@ -1166,7 +1334,7 @@ class IntegrationTests(unittest.TestCase):
             'fortianalyzer_managed', 'fortianalyzer_adoms', 'fortianalyzer_total',
             'fortianalyzer_support', 'fortianalyzer_resources',
             'fortianalyzer_resources_combined', 'fortianalyzer_adom_logvolume',
-            'fortianalyzer_total_logvolume',
+            'fortianalyzer_total_logvolume', 'fortianalyzer_last_log', 'fortianalyzer_adom_archive',
         }
         registrations = [
             (module, plugin)
@@ -1223,6 +1391,9 @@ class IntegrationTests(unittest.TestCase):
         Output:
             None; assertions fail for broken exports or duplicate registrations.
         """
+        # Discovery must succeed before sibling modules are available.
+        isolated = load('isolated_fortianalyzer', Path(legacy_checks.__file__))
+        self.assertFalse(hasattr(isolated, 'unknown_legacy_attribute'))
         for module in CHECK_MODULES:
             if module is legacy_checks:
                 continue
