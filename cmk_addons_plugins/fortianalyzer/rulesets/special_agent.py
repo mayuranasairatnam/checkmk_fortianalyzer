@@ -90,6 +90,7 @@ def migrate_password_fields(value):
     if not isinstance(value, dict):
         return value
     value = dict(value)
+    value.pop('retention_days', None)
     value.pop('address', None)
     value.pop('ca_file', None)
     value.pop('ssh_password', None)

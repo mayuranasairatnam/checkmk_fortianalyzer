@@ -23,6 +23,7 @@ API results. Optional SSH collection adds daily log volume and the CLI average.
 | FortiAnalyzer Support | Status, expiry date, remaining days; `faz_support_days` |
 | FortiAnalyzer Resources | CPU, disk and memory utilization, memory used/total/free; `faz_cpu_percent`, `faz_disk_percent`, `faz_memory_percent`, `faz_memory_used`, `faz_memory_total`, `faz_memory_free` |
 | FortiAnalyzer ADOM &lt;Name&gt; Log Metrics | `logs_per_second` or `faz_reported_logs_per_second`, `devices`, `vdoms`; optional SSH volume metrics |
+| FortiAnalyzer ADOM &lt;Name&gt; Archive Retention | `faz_archive_days` when an archive exists |
 | FortiAnalyzer Total Log Metrics | Complete or reported log rate across the monitored ADOMs; optional SSH volume metrics |
 | FortiAnalyzer API | Collection errors, including failed logout |
 
@@ -99,6 +100,50 @@ prefill is 20/25 GB/day. Volume thresholds apply to the daily value, not the CLI
 average. Configure these in the ADOM or total **log metrics** rule; per-ADOM
 rules match the ADOM item. Legacy standalone daily-volume rules remain for old
 services but do not configure the combined services.
+
+## Last log and archive retention
+
+**FortiAnalyzer Last Log** uses the newest [VDOM log timestamp](https://community.fortinet.com/fortianalyzer-6/technical-tip-how-to-monitor-fortigate-connectivity-via-fortianalyzer-api-163414)
+per device. Services show ADOM / device name. The serial number identifies
+unnamed devices and distinguishes duplicate names within an ADOM.
+
+Use **FortiAnalyzer last log discovery** to include or exclude exact serial
+numbers (case-insensitive). Without a rule or with both lists empty,
+no Last Log services are discovered. An exclusion list alone selects all
+other devices. Exclusions win. This only affects Last Log discovery. After upgrading or
+changing filters, run service discovery, review new and vanished services,
+and update any item rules that refer to the old serial-based names.
+
+The agent also reads numeric strings, milliseconds and the timezone-qualified
+`last-log-time` when the numeric timestamp is missing or invalid. Missing
+measurements show **Log reception DOWN - Last log age: N/A** (CRIT) without an age metric.
+Valid timestamps older than 24 hours still use the configured age levels. Future timestamps and
+unavailable sources report UNKNOWN. Configure upper levels in seconds in
+**FortiAnalyzer last log age**. Defaults are WARN at 86,400 seconds (24 hours)
+and CRIT from 86,401 seconds. A polling interval can skip the one-second warning.
+
+Create a **FortiAnalyzer ADOM Archive Retention Discovery** rule for the host.
+Without a matching rule no archive services are discovered. Choose all monitored
+ADOMs, only listed ADOMs (for example `root`), or all except listed ADOMs
+(for example `test`). Names are case-sensitive. Empty list selections discover
+nothing. ADOMs excluded by the special agent remain excluded.
+
+Run service discovery after changes and review new and vanished services.
+The rule controls service discovery only. The special agent still collects
+archive metadata independently. Log Metrics discovery and status are unchanged.
+
+Each monitored ADOM automatically supplies its own archive target through
+`log_file_retention_hours` in `/dvmdb/adom`. The agent converts hours to days
+and requests `/logview/adom/<ADOM>/logfiles/state` for positive targets.
+Zero hours skips the comparison. Missing or invalid settings report UNKNOWN.
+Previous Checkmk retention values are ignored. The check measures
+calendar days since the oldest archive file started. This measures archive
+age only. It cannot establish continuous coverage or Analytics retention.
+
+The earliest observed archive date or first successful observation starts
+the grace period. Once the target age is reached, an empty or too short
+archive reports WARN. API errors and responses above 16 MiB report UNKNOWN.
+Keep the site and appliance time zones aligned for calendar-day comparisons.
 
 ## Metric units
 

@@ -9,7 +9,7 @@ import socket
 import re
 import subprocess
 import time
-from datetime import date
+from datetime import date, datetime
 import ssl
 import sys
 from pathlib import Path
@@ -146,6 +146,10 @@ class Client:
         param = {'url': url}
         if apiver is not None:
             param['apiver'] = apiver
+        archive = apiver == 3 and url.startswith('/logview/adom/') and url.endswith('/logfiles/state')
+        if archive:
+            param['devid'] = ''
+            param['time-range'] = {'start': '1970-01-01 00:00:00', 'end': time.strftime('%Y-%m-%d %H:%M:%S')}
         if data is not None:
             param['data'] = data
         # flatui_proxy accepts the GUI's flat envelope, not JSON-RPC params.
@@ -192,7 +196,7 @@ class Client:
             raise APIError(f'API error{error_code(result["error"])} for {url}')
         status = result.get('status')
         logview_success = (apiver == 3 and url.startswith('/logview/adom/')
-                           and url.endswith('/logstats') and 'status' not in result)
+                           and (url.endswith('/logstats') or archive) and 'status' not in result)
         if not logview_success and (not isinstance(status, dict) or isinstance(status.get('code'), bool) or status.get('code') not in (0, '0')):
             # Do not echo arbitrary server messages: they can contain credentials.
             raise APIError(f'API returned a non-success or missing status for {url}')
@@ -201,6 +205,8 @@ class Client:
             if not isinstance(session, str) or not session or any(c in session for c in '\r\n;'):
                 raise APIError('Authentication failed: missing or invalid session')
             self.session = session
+        if archive:
+            return list_data(result.get('device-file-list'))
         if require_data and ('data' not in result or result['data'] is None):
             raise APIError(f'Missing API data for {url}')
         return result.get('data')
@@ -276,6 +282,30 @@ def list_data(data):
 SYSTEM_KEYS = ('Hostname', 'Max Number of Admin Domains', 'Platform Type', 'Serial Number', 'Version')
 
 
+def log_timestamp(row):
+    """
+    Convert the last log reception time to Unix seconds.
+
+    Input:
+        row: FortiAnalyzer record with last-log-timestamp in seconds or milliseconds.
+            If missing or invalid, use last-log-time with its UTC offset.
+
+    Output:
+        Integer Unix timestamp in seconds or None if neither field is valid.
+
+    """
+    value = row.get('last-log-timestamp')
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit() and len(value.strip()) <= 13:
+        value = int(value)
+    if type(value) in (int, float) and 1 <= value < 10**13:
+        return int(value // 1000 if value >= 10**12 else value)
+    try:
+        timestamp = int(datetime.strptime(row.get('last-log-time'), '%Y-%m-%d %H:%M:%S %z').timestamp())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return timestamp if timestamp > 0 else None
+
+
 def logstats_data(raw):
     """
     Aggregate device and VDOM log rates while recording missing coverage.
@@ -291,10 +321,20 @@ def logstats_data(raw):
     data = object_data(raw)
     devices = list_data(data.get('devs'))
     rates = []
+    last_logs = {}
+    device_names = {}
     vdom_count = 0
     missing = 0
     for device in devices:
         vdoms = list_data(device.get('vdoms'))
+        device_id = device.get('devid')
+        if isinstance(device_id, str) and device_id.strip():
+            device_id = device_id.strip()
+            name = device.get('devname')
+            if isinstance(name, str) and name.strip():
+                device_names[device_id] = name.strip()
+            times = [log_timestamp(row) for row in [device, *vdoms]]
+            last_logs[device_id] = max(filter(None, times), default=None)
         vdom_count += len(vdoms)
         for vdom in vdoms:
             if 'lograte' not in vdom:
@@ -315,9 +355,40 @@ def logstats_data(raw):
     except OverflowError:
         raise APIError('Lograte sum overflow') from None
     result = {'logs_per_second': total, 'devices': len(devices), 'vdoms': vdom_count}
+    if device_names:
+        result['device_names'] = device_names
+    if last_logs:
+        result['last_logs'] = last_logs
     if missing:
         result['missing_vdoms'] = missing
     return result
+
+
+def oldest_archive(devices):
+    """
+    Determine the earliest start date across all archived log types.
+
+    Input:
+        devices: Device file lists from the ADOM logfiles/state endpoint.
+
+    Output:
+        ISO date of the oldest file or None for an empty archive.
+
+    """
+    oldest = None
+    try:
+        for device in devices:
+            for vdom in list_data(device['vdom-file-list']):
+                for group in vdom['logfile-list'].values():
+                    for entry in list_data(group['files']):
+                        start = datetime.strptime(entry['starttime'], '%Y-%m-%d %H:%M:%S').date()
+                        if start > date.today():
+                            raise ValueError
+                        if oldest is None or start < oldest:
+                            oldest = start
+    except (KeyError, AttributeError, TypeError, ValueError):
+        raise APIError('Invalid archive file metadata') from None
+    return oldest.isoformat() if oldest else None
 
 
 def collect(client, user, password, exclude_adoms=()):
@@ -366,9 +437,26 @@ def collect(client, user, password, exclude_adoms=()):
                 raise APIError('Invalid or duplicate ADOM name in API response')
             excluded = sorted(set(names).intersection(exclude_adoms))
             section['adoms'] = {'data': {}, 'excluded': excluded}
-            for name in names:
+            for adom in adoms:
+                name = adom['name']
                 if name in excluded:
                     continue
+                archive = section.setdefault('archives', {}).setdefault(name, {})
+                hours = adom.get('log_file_retention_hours')
+                if isinstance(hours, str) and hours.isascii() and hours.isdigit() and len(hours) <= 10:
+                    hours = int(hours)
+                if type(hours) is not int or hours < 0:
+                    archive['error'] = 'Missing or invalid log_file_retention_hours in ADOM settings'
+                elif hours == 0:
+                    archive['days'] = 0
+                else:
+                    days, remainder = divmod(hours, 24)
+                    archive['days'] = hours / 24 if remainder else days
+                    try:
+                        files = client.call('/logview/adom/' + quote(name, safe='') + '/logfiles/state', apiver=3)
+                        archive['oldest'] = oldest_archive(files)
+                    except APIError as exc:
+                        archive['error'] = str(exc)
                 try:
                     stats = client.call('/logview/adom/' + quote(name, safe='') + '/logstats', apiver=3)
                     section['adoms']['data'][name] = logstats_data(stats)
@@ -756,6 +844,7 @@ def main(argv=None):
     parser.add_argument('--timeout', type=int, default=30)
     parser.add_argument('--no-cert-check', action='store_true')
     parser.add_argument('--ca-file')
+    parser.add_argument('--retention-days', type=int, help=argparse.SUPPRESS)  # Legacy commands, ignored
     parser.add_argument('--exclude-adom', action='append', default=[], help='Explicitly exclude this ADOM from log monitoring (repeatable)')
     parser.add_argument('--ssh-logvolume', action='store_true', help='Enable SSH volume with API credentials')
     parser.add_argument('--ssh-user', help='Enable optional ADOM log volume via SSH')

@@ -4,9 +4,9 @@ Threshold rules for FortiAnalyzer checks.
 from cmk.rulesets.v1 import Help, Title
 from cmk.rulesets.v1.form_specs import (
     DefaultValue, DictElement, Dictionary, Float, Integer, LevelDirection, LevelsType, List, Percentage,
-    SimpleLevels, SingleChoice, SingleChoiceElement, String,
+    SimpleLevels, SingleChoice, SingleChoiceElement, String, validators,
 )
-from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition, HostCondition, Topic
+from cmk.rulesets.v1.rule_specs import CheckParameters, Topic, DiscoveryParameters, HostAndItemCondition, HostCondition
 
 
 def utilization(title):
@@ -87,13 +87,29 @@ def support_form():
 
 rule_spec_fortianalyzer_license = CheckParameters(
     name='fortianalyzer_license', title=Title('FortiAnalyzer device license utilization'),
-    topic=Topic.APPLICATIONS, parameter_form=license_form, condition=HostCondition())
+    topic=Topic.NETWORKING, parameter_form=license_form, condition=HostCondition())
 rule_spec_fortianalyzer_resources = CheckParameters(
     name='fortianalyzer_resources', title=Title('FortiAnalyzer resources'),
-    topic=Topic.APPLICATIONS, parameter_form=resource_form, condition=HostCondition())
+    topic=Topic.NETWORKING, parameter_form=resource_form, condition=HostCondition())
 rule_spec_fortianalyzer_support = CheckParameters(
     name='fortianalyzer_support', title=Title('FortiAnalyzer support expiration'),
-    topic=Topic.APPLICATIONS, parameter_form=support_form, condition=HostCondition())
+    topic=Topic.NETWORKING, parameter_form=support_form, condition=HostCondition())
+
+
+def migrate_lograte(value):
+    """
+    Remove the manual retention setting now that the ADOM supplies the archive target.
+
+    Input:
+        value: Stored log rate rule parameters.
+
+    Output:
+        A copy of the dictionary without retention_days. Other input types pass through unchanged.
+
+    """
+    if not isinstance(value, dict):
+        return value
+    return {key: setting for key, setting in value.items() if key != 'retention_days'}
 
 
 def lograte_form():
@@ -107,7 +123,7 @@ def lograte_form():
         Dictionary form specification with defaults and validation rules.
 
     """
-    return Dictionary(elements={
+    elements = {
         'volume_levels': DictElement(parameter_form=SimpleLevels[float](
             title=Title('Upper levels on daily log volume (SSH)'), form_spec_template=Float(unit_symbol='GB/day'),
             level_direction=LevelDirection.UPPER, prefill_levels_type=DefaultValue(LevelsType.NONE),
@@ -120,16 +136,17 @@ def lograte_form():
             title=Title('Lower levels on log rate'), form_spec_template=Float(unit_symbol='logs/s'),
             level_direction=LevelDirection.LOWER, prefill_levels_type=DefaultValue(LevelsType.NONE),
             prefill_fixed_levels=DefaultValue((10.0, 1.0)))),
-    })
+    }
+    return Dictionary(elements=elements, migrate=migrate_lograte)
 
 
 rule_spec_fortianalyzer_adom_lograte = CheckParameters(
     name='fortianalyzer_adom_lograte', title=Title('FortiAnalyzer ADOM log metrics'),
-    topic=Topic.APPLICATIONS, parameter_form=lograte_form,
+    topic=Topic.NETWORKING, parameter_form=lograte_form,
     condition=HostAndItemCondition(item_title=Title('ADOM')))
 rule_spec_fortianalyzer_total_lograte = CheckParameters(
     name='fortianalyzer_total_lograte', title=Title('FortiAnalyzer total log metrics'),
-    topic=Topic.APPLICATIONS, parameter_form=lograte_form, condition=HostCondition())
+    topic=Topic.NETWORKING, parameter_form=lograte_form, condition=HostCondition())
 
 
 def logvolume_form():
@@ -153,8 +170,93 @@ def logvolume_form():
 
 rule_spec_fortianalyzer_adom_logvolume = CheckParameters(
     name='fortianalyzer_adom_logvolume', title=Title('FortiAnalyzer ADOM daily log volume'),
-    topic=Topic.APPLICATIONS, parameter_form=logvolume_form,
+    topic=Topic.NETWORKING, parameter_form=logvolume_form,
     condition=HostAndItemCondition(item_title=Title('ADOM')))
 rule_spec_fortianalyzer_total_logvolume = CheckParameters(
     name='fortianalyzer_total_logvolume', title=Title('FortiAnalyzer total daily log volume'),
-    topic=Topic.APPLICATIONS, parameter_form=logvolume_form, condition=HostCondition())
+    topic=Topic.NETWORKING, parameter_form=logvolume_form, condition=HostCondition())
+
+
+def adom_archive_discovery_form():
+    """
+    Build the Checkmk form for ADOM archive retention discovery.
+
+    Input:
+        None.
+
+    Output:
+        A Dictionary form to select all monitored ADOMs or include or exclude named ADOMs.
+
+    """
+    return Dictionary(elements={
+        'mode': DictElement(required=True, parameter_form=SingleChoice(
+            title=Title('ADOM selection'),
+            elements=[
+                SingleChoiceElement(name='all', title=Title('All monitored ADOMs')),
+                SingleChoiceElement(name='include', title=Title('Only listed ADOMs')),
+                SingleChoiceElement(name='exclude', title=Title('All monitored ADOMs except listed ADOMs')),
+            ], prefill=DefaultValue('all'))),
+        'adoms': DictElement(parameter_form=List(
+            title=Title('ADOM names'),
+            help_text=Help('Use exact, case-sensitive names. Both list modes require at least one name '
+                           'to discover services. All monitored ADOMs ignores this list.'),
+            element_template=String(custom_validate=(validators.LengthInRange(min_value=1),)))),
+    })
+
+
+rule_spec_fortianalyzer_adom_archive_discovery = DiscoveryParameters(
+    name='fortianalyzer_adom_archive_discovery', title=Title('FortiAnalyzer ADOM Archive Retention Discovery'),
+    topic=Topic.NETWORKING, parameter_form=adom_archive_discovery_form)
+
+
+def last_log_discovery_form():
+    """
+    Build the Checkmk form for Last Log service discovery.
+
+    Input:
+        None.
+
+    Output:
+        A Dictionary form with lists of device serial numbers to include or exclude.
+
+    """
+    return Dictionary(elements={
+        'include_serials': DictElement(parameter_form=List(
+            title=Title('Include only these serial numbers'),
+            help_text=Help('Without serial filters no Last Log services are discovered. Matches are exact and case-insensitive.'),
+            element_template=String(custom_validate=(validators.LengthInRange(min_value=1),)))),
+        'exclude_serials': DictElement(parameter_form=List(
+            title=Title('Exclude these serial numbers'),
+            help_text=Help('An exclusion list alone selects all other devices. Exclusions take precedence.'),
+            element_template=String(custom_validate=(validators.LengthInRange(min_value=1),)))),
+    })
+
+
+rule_spec_fortianalyzer_last_log_discovery = DiscoveryParameters(
+    name='fortianalyzer_last_log_discovery', title=Title('FortiAnalyzer last log discovery'),
+    topic=Topic.NETWORKING, parameter_form=last_log_discovery_form)
+
+
+def last_log_form():
+    """
+    Build the Checkmk configuration form for last log age.
+
+    Input:
+        None.
+
+    Output:
+        Dictionary form with upper age thresholds in seconds.
+
+    """
+    return Dictionary(elements={
+        'levels': DictElement(required=True, parameter_form=SimpleLevels[int](
+            title=Title('Last log age'), form_spec_template=Integer(unit_symbol='s'),
+            level_direction=LevelDirection.UPPER, prefill_levels_type=DefaultValue(LevelsType.FIXED),
+            prefill_fixed_levels=DefaultValue((86400, 86401)))),
+    })
+
+
+rule_spec_fortianalyzer_last_log = CheckParameters(
+    name='fortianalyzer_last_log', title=Title('FortiAnalyzer last log age'),
+    topic=Topic.NETWORKING, parameter_form=last_log_form,
+    condition=HostAndItemCondition(item_title=Title('ADOM / device name')))
