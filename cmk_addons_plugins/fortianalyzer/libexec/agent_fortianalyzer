@@ -126,9 +126,9 @@ class Client:
         self.session = None
         self.request_id = 0
 
-    def call(self, url, method='get', data=None, gui=False, require_data=True, apiver=None):
+    def call(self, url, method='get', data=None, gui=False, require_data=True, apiver=None, *, fields=None, verbose=False):
         """
-        Execute and validate a JSON-RPC or GUI proxy request.
+        Validate JSON-RPC and GUI responses including wrapped interface lists.
 
         Input:
             url: API resource path.
@@ -137,6 +137,8 @@ class Client:
             gui: Whether to use the GUI proxy envelope and session cookie.
             require_data: Whether a response without data is an error.
             apiver: Optional API version included in the request.
+            fields: Optional list of requested response fields.
+            verbose: Whether to request human-readable enumeration values.
 
         Output:
             Decoded result data; raises APIError for transport, status or response errors.
@@ -152,11 +154,15 @@ class Client:
             param['time-range'] = {'start': '1970-01-01 00:00:00', 'end': time.strftime('%Y-%m-%d %H:%M:%S')}
         if data is not None:
             param['data'] = data
+        if fields is not None:
+            param['fields'] = fields
         # flatui_proxy accepts the GUI's flat envelope, not JSON-RPC params.
         body = {'method': method, **param} if gui else {
             'id': self.request_id, 'method': method, 'params': [param]}
         if not gui:
             body['jsonrpc'] = '2.0'
+            if verbose:
+                body['verbose'] = 1
         headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
         if self.api_token:
             headers['Authorization'] = 'Bearer ' + self.api_token
@@ -186,6 +192,9 @@ class Client:
             raise APIError(f'JSON-RPC error for {url}')
         if payload.get('error') is not None:
             raise APIError(f'JSON-RPC error{error_code(payload["error"])} for {url}')
+        if (url == '/cli/global/system/interface' and payload.get('code') == 0
+                and isinstance(payload.get('data'), dict) and 'result' not in payload):
+            payload = payload['data']
         results = payload.get('result')
         if isinstance(results, dict):
             results = [results]
@@ -279,7 +288,7 @@ def list_data(data):
     return data
 
 
-SYSTEM_KEYS = ('Hostname', 'Max Number of Admin Domains', 'Platform Type', 'Serial Number', 'Version')
+SYSTEM_KEYS = ('HA Mode', 'Hostname', 'Max Number of Admin Domains', 'Platform Type', 'Serial Number', 'Version')
 
 
 def log_timestamp(row):
@@ -391,9 +400,43 @@ def oldest_archive(devices):
     return oldest.isoformat() if oldest else None
 
 
+def collect_interfaces(client):
+    """
+    Merge local interface settings with the session-only faceplate by port name.
+
+    Input:
+        client: Authenticated appliance API client.
+
+    Output:
+        Filtered port data, sample time in Unix seconds and optional query diagnostics.
+
+    """
+    ports = {}
+    errors = []
+    for path in ('/cli/global/system/interface', '/gui/sys/faceplate'):
+        try:
+            rows = list_data(client.call(path, gui=True) if path.startswith('/gui/')
+                             else client.call(path, verbose=True))
+        except APIError as exc:
+            errors.append(f'{path}: {exc}')
+            continue
+        for row in rows:
+            name = row.get('name')
+            if not isinstance(name, str) or not name.strip():
+                continue
+            port = ports.setdefault(name, {})
+            for field in ('alias', 'description', 'ip', 'mask', 'type', 'status', 'speed',
+                          'mac', 'macaddr', 'bandwidth', 'up', 'received', 'sent',
+                          'rx_packets', 'tx_packets'):
+                value = row.get(field)
+                if value is not None and value != '':
+                    port.setdefault(field, value)
+    return {'data': ports, 'sampled': time.time(), 'errors': errors}
+
+
 def collect(client, user, password, exclude_adoms=()):
     """
-    Collect monitoring data while preserving partial failures and closing the session.
+    Collect interface data, monitoring data and optional HA configuration while preserving partial failures and closing the session.
 
     Input:
         client: Client used to obtain API or SSH data.
@@ -402,7 +445,7 @@ def collect(client, user, password, exclude_adoms=()):
         exclude_adoms: ADOM names to exclude from collection.
 
     Output:
-        Section dictionary containing collected data and API error diagnostics.
+        Section dictionary with API diagnostics and local interfaces only for admin sessions.
 
     """
     token_mode = bool(getattr(client, 'api_token', None))
@@ -422,6 +465,17 @@ def collect(client, user, password, exclude_adoms=()):
                 data = object_data(client.call(url, gui=gui))
                 if key == 'system':
                     data = {k: data[k] for k in SYSTEM_KEYS if k in data}
+                    mode = '-'.join(str(data.get('HA Mode')).lower().split())
+                    valid_modes = ('standalone', 'stand-alone', 'a-p', 'a-a', 'active-passive', 'active-active')
+                    if mode not in valid_modes:
+                        try:
+                            ha = object_data(client.call('/cli/global/system/ha', fields=['mode'], verbose=True))
+                        except APIError:
+                            pass
+                        else:
+                            mode = '-'.join(str(ha.get('mode')).lower().split())
+                            if mode in valid_modes:
+                                data['HA Mode'] = mode
                 elif key == 'license':
                     data = {k: data[k] for k in ('current_num_dev', 'max_num_dev', 'dev_num_count', 'licenses') if k in data}
                 else:
@@ -430,6 +484,8 @@ def collect(client, user, password, exclude_adoms=()):
             except APIError as exc:
                 section[key] = {'error': str(exc)}
                 errors.append(str(exc))
+        if not token_mode:
+            section['interfaces'] = collect_interfaces(client)
         try:
             adoms = list_data(client.call('/dvmdb/adom'))
             names = [entry.get('name') for entry in adoms]

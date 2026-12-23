@@ -6,20 +6,25 @@
 
 ---
 
-Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.1**
+Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.2**
 
 Monitor FortiAnalyzer through a native special agent without an appliance agent.
 Choose **Admin user** for full scope plus optional SSH volume, or **API user** for system information and ADOM log rates using a token.
 
 ## Monitoring scope
 
-Monitor system information, ADOM log rates and API health. Admin user mode also provides device licenses, managed devices, resources and support status. Optional SSH collection adds daily log volume.
+Monitor system information, local interfaces, ADOM log rates and API health. Admin user mode also provides device licenses, managed devices, resources and support status. Optional SSH collection adds daily log volume.
 
 ## Authentication methods
 
 | Service / function | Admin user (default) | API user |
 | --- | --- | --- |
 | Credentials | API user name and password | API token only |
+| FortiAnalyzer Interface &lt;port&gt; — admin state, alias, type, IP and configured speed | Yes | Not collected |
+| Interface link state | When the faceplate reports link status | Not collected |
+| Inbound and outbound traffic graphs | After two byte counter samples | Not collected |
+| Interface utilization (%) | With traffic rates and a numeric faceplate speed | Not collected |
+| RX and TX packet rates | With packet counters | Not collected |
 | FortiAnalyzer System Hostname | Yes | Yes |
 | FortiAnalyzer System Version | Yes | Yes |
 | FortiAnalyzer System Serial Number | Yes | Yes |
@@ -37,7 +42,13 @@ Monitor system information, ADOM log rates and API health. Admin user mode also 
 | ADOM exclusions | Yes | Yes |
 | Graphs for collected metrics | Yes | Yes; system capacity, rates and ADOM counts |
 | Session login / logout | Yes | No; Bearer token |
-| GUI proxy queries for license and resources | Yes | No |
+| GUI proxy queries for license, resources and interfaces | Yes | No |
+
+Only **Admin user** reads local port configuration through JSON-RPC and requests `/gui/sys/faceplate` over HTTPS. A speed of `Auto` allows
+traffic graphs when byte counters are available, but gives no link capacity
+for calculating utilization. MAC addresses and duplex appear only when the
+appliance reports them. **API user** skips interface collection and discovery.
+See [interface monitoring](docs/monitoring.md#monitoring-scope-and-services).
 
 After switching to **API user**, activate changes, run **Rescan → Remove vanished
 services** to remove the four GUI-dependent services. Existing services can stay

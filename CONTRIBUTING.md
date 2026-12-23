@@ -1,35 +1,26 @@
 # Contributing
 
-Thank you for helping improve the Checkmk FortiAnalyzer Plugin. Bug reports,
-documentation corrections and focused pull requests are welcome. Follow the
-[Code of Conduct](CODE_OF_CONDUCT.md) in all project discussions.
+Bug reports, documentation corrections and focused pull requests are welcome.
 
-## Reporting bugs and suggesting changes
+## Reporting bugs
 
-Check existing issues before opening a new one. For a bug report, include:
+Check existing issues first. Include the Checkmk and MKP versions.
+Include the FortiAnalyzer version, the affected service and whether optional
+SSH collection is enabled.
 
-- The plugin version and the Checkmk and FortiAnalyzer versions you use.
-- The relevant configuration, including whether optional SSH collection is
-  enabled, without credentials or other sensitive information.
-- Steps to reproduce the problem, expected behavior and actual behavior.
-- Relevant error messages and a minimal, sanitized response example if needed.
+Describe how to reproduce the problem, what you expected and what happened.
+Include relevant error messages and a minimal, sanitized response if useful.
 
-Remove passwords, API tokens, session cookies, serial numbers, internal host
-addresses and customer information before sharing logs or API responses.
-For substantial changes, open an issue to discuss the intended behavior first.
+## Suggesting changes
 
-## Documentation
+For substantial changes, open an issue first. Describe the use case, the
+proposed behavior and how the change would affect existing installations.
 
-Start with the [README](README.md). Detailed guides cover
-[installation](docs/installation.md), [authentication and API access](docs/authentication.md),
-[monitoring](docs/monitoring.md) and [development, tests and releases](docs/development.md).
-Keep these guides aligned with the implementation; preserve the README's short
-service comparison and update the relevant detailed page when behavior changes.
+## Development and testing
 
-## Local setup and validation
-
-Fork the repository and create a branch for your change. From the project
-directory, use a virtual environment and install the test dependencies:
+Start with the [README](README.md) and the [development guide](docs/development.md).
+Create a branch for your change. From the repository root, run the offline
+tests and build the MKP in a virtual environment.
 
 ```sh
 python3 -m venv .venv
@@ -40,46 +31,52 @@ python3 -B build_mkp.py
 ```
 
 The offline tests use Checkmk API doubles and mocked device connections.
-Paramiko is required for the SSH transport tests. No appliance credentials are
-needed. Offline tests do not replace installation, discovery and monitoring
-checks in a real Checkmk site. See [Tested environments](README.md#tested-environments)
-for the maintainer's tested versions.
+Paramiko is required for SSH transport tests. No appliance credentials
+are needed. Check installation, discovery and monitoring in a real Checkmk
+site. See [Tested environments](README.md#tested-environments).
 
-## Making changes
+Keep check, section, service, metric and rule identifiers stable across
+upgrades. Preserve valid zero measurements and report missing or invalid
+data explicitly. Follow the existing multiline docstring style with
+`Input:` and `Output:` sections. Add regression tests for behavior changes.
 
-- Follow the existing Python style and keep changes focused on one problem.
-- Keep service names, plugin IDs and exported metrics compatible where possible.
-- Preserve valid zero measurements and report missing or invalid data explicitly.
-- Keep credentials and raw sensitive responses out of process arguments,
-  exceptions, logs and service output.
-- Add or update meaningful tests when changing behavior. Documentation-only
-  changes normally need no new tests.
-- Update the README comparison and relevant documentation guides when
-  configuration, services or behavior change.
+Edit the source files in `cmk_addons_plugins/fortianalyzer/`. Keep the
+`cmk_addons/plugins` symlink intact for local imports.
 
-Sources live under `cmk_addons_plugins/fortianalyzer/`. The
-`cmk_addons/plugins` symlink supports local imports; edit the source files
-rather than replacing the symlink. Generated MKPs and Python caches must not
-be committed.
+## Documentation
 
-## Pull requests and releases
+Keep the README concise. Update the relevant guides in English when behavior
+or configuration changes. See [installation](docs/installation.md),
+[authentication](docs/authentication.md), [monitoring](docs/monitoring.md)
+and [development](docs/development.md). Verify examples against the code
+and check local links and heading anchors.
+Keep the service comparison in the README up to date.
 
-Open a pull request against `main`. Explain the problem, the resulting behavior
-and how you validated it. Include any compatibility impact or checks that you
-could not perform. Sanitize all examples and screenshots.
+## Security and sensitive data
 
-GitHub Actions runs the offline tests and builds the MKP. After changes reach
-`main`, CI manages release versions, tags and MKP release assets. Do not create
-release tags or change package versions solely for a normal contribution.
+Remove passwords, API keys, tokens, cookies, serial numbers, internal
+addresses and customer data from logs, screenshots and response samples before
+sharing them.
+Keep credentials and sensitive responses out of command-line arguments,
+exceptions, logs and service output.
 
-## Contribution license and AI assistance
+## Pull requests
 
-By submitting a contribution, you agree to license it under
-**GPL-2.0-or-later**, the same license as this project. You must have the rights
-needed to submit it. Preserve applicable copyright and license notices, and
-identify any third-party code and its license in the pull request.
+Target `main` and focus on one change. Explain the problem, the resulting
+behavior and any compatibility impact. List offline results and live checks
+separately, including any checks you could not perform.
 
-AI-assisted contributions are welcome. Review and understand the submitted
-code, verify its behavior and check any third-party licensing obligations.
-Mention substantial AI assistance in the pull request description. Contributors
-remain responsible for their submissions.
+Exclude generated MKPs, virtual environments and Python caches. Leave release
+tags and package publishing to CI. Keep the package version unchanged for
+documentation-only edits.
+
+Review and verify AI-generated changes. Mention substantial AI assistance
+in the pull request description. You remain responsible for your submission.
+
+## License and Code of Conduct
+
+Submit only work you have the right to contribute under
+[GPL-2.0-or-later](LICENSE). Preserve copyright and license notices and
+identify third-party code and its license in the pull request.
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md) when reporting issues,
+reviewing changes and discussing contributions.

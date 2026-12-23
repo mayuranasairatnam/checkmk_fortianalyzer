@@ -180,3 +180,8 @@ services eligible for discovery again; enable SSH separately if needed.
 Retired standalone Log Volume and individual Resources services are kept
 loadable for existing installations but are no longer discovered. Remove these
 vanished services after accepting the combined Log Metrics and Resources services.
+
+## TLS certificate verification
+
+The `tls` rule defaults to **Verify certificate** (`verify`). Select
+**Skip certificate verification** (`skip`) only on a trusted test network.

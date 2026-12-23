@@ -7,6 +7,7 @@
       "fortianalyzer/agent_based/fortianalyzer.py",
       "fortianalyzer/agent_based/fortianalyzer_adoms.py",
       "fortianalyzer/agent_based/fortianalyzer_api.py",
+      "fortianalyzer/agent_based/fortianalyzer_interfaces.py",
       "fortianalyzer/agent_based/fortianalyzer_license.py",
       "fortianalyzer/agent_based/fortianalyzer_logvolume.py",
       "fortianalyzer/agent_based/fortianalyzer_managed.py",

@@ -17,6 +17,7 @@ API results. Optional SSH collection adds daily log volume and the CLI average.
 
 | Service | Data / performance metrics |
 | --- | --- |
+| FortiAnalyzer Interface &lt;port&gt; | Admin user only. Local port configuration, link status and directional traffic rates when available |
 | FortiAnalyzer System &lt;Field&gt; | One service each for Hostname, Version, Serial Number, Platform Type and Max Number of Admin Domains; `faz_max_adoms` |
 | FortiAnalyzer Device License | `used_devices`, `licensed_devices`, `free_devices`, `utilization_percent` |
 | FortiAnalyzer Managed Devices | FortiGates / Logging Devices; `faz_logging_devices` |
@@ -44,6 +45,23 @@ comes separately from `dev_num_count.fgt_cnt.val`.
 The five System fields are Hostname, Version, Serial Number, Platform Type and
 Max Number of Admin Domains. Missing or invalid fields produce UNKNOWN; ADOM
 capacity must be a non-negative integer.
+
+**Local interfaces.** After upgrading, run service discovery and replace the old
+`Interface <port>` services with `FortiAnalyzer Interface <port>`. Update any
+service name filters and activate changes. The renamed services may start
+new time series. The agent joins
+local JSON-RPC configuration and HTTPS faceplate records by port name.
+Admin user mode discovers active links. When the entire faceplate is unavailable,
+enabled ports remain discoverable and report UNKNOWN for the link. A monitored link that goes down
+becomes CRIT. An unavailable interface query produces a warning on the API
+service if the other queries succeeded. API user mode skips both interface queries. After upgrading token hosts,
+run service discovery, remove vanished interface services and activate changes.
+
+Two samples are required after discovery or a counter reset. The check treats
+`received` and `sent` as cumulative bytes and graphs both directions with automatic SI scaling (bit/s, kbit/s, Mbit/s or Gbit/s).
+It reports utilization only with a numeric faceplate speed. `Auto` gives no
+capacity. MAC address, duplex information and packet rates depend on the
+fields the appliance supplies. No SSH or SNMP access is used for interfaces.
 
 ## Rules and defaults
 

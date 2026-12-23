@@ -97,6 +97,9 @@ endpoints are queried:
 | --- | --- | --- | --- |
 | `/jsonrpc` | `exec` | `/sys/login/user` | Admin user only |
 | `/jsonrpc` | `get` | `/sys/status` | Both methods |
+| `/jsonrpc` | `get` | `/cli/global/system/interface` | Admin user only |
+| `/cgi-bin/module/flatui_proxy` | `get` | `/gui/sys/faceplate` | Admin user only |
+| `/jsonrpc` | `get` | `/cli/global/system/ha` (optional fallback, field `mode`) | Both methods |
 | `/cgi-bin/module/flatui_proxy` | `get` | `/gui/sys/license` | Admin user only |
 | `/cgi-bin/module/flatui_proxy` | `get` | `/gui/sys/resource/realtime` | Admin user only |
 | `/jsonrpc` | `get` | `/dvmdb/adom` | Both methods |

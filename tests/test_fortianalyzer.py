@@ -169,11 +169,15 @@ except ImportError:
             yield Metric(metric_name, value)
 
     api = types.ModuleType('cmk.agent_based.v2')
-    for name, value in {'AgentSection': Record, 'CheckPlugin': Record, 'Metric': Metric,
+    for name, value in {'HostLabel': tuple, 'AgentSection': Record, 'CheckPlugin': Record, 'Metric': Metric,
                         'Result': Result, 'Service': Record, 'State': State,
                         'get_value_store': dict, 'check_levels': check_levels, 'render': types.SimpleNamespace(
                             percent=lambda v: f'{v:.1f}%', bytes=lambda v: f'{v} B')}.items():
         setattr(api, name, value)
+    api.GetRateError = ValueError
+    api.get_rate = None
+    api.get_value_store = dict
+    api.render.networkbandwidth = str
     for name in ('cmk', 'cmk.agent_based'):
         sys.modules[name] = types.ModuleType(name)
     sys.modules['cmk.agent_based.v2'] = api
@@ -186,6 +190,7 @@ sys.path.insert(0, str(ROOT))
 from cmk_addons.plugins.fortianalyzer.agent_based import (  # noqa: E402 - Install Checkmk API doubles first.
     fortianalyzer as legacy_checks,
     fortianalyzer_api as api_checks,
+    fortianalyzer_interfaces as interface_checks,
     fortianalyzer_system as system_checks,
     fortianalyzer_license as license_checks,
     fortianalyzer_managed as managed_checks,
@@ -197,6 +202,7 @@ from cmk_addons.plugins.fortianalyzer.agent_based import (  # noqa: E402 - Insta
 
 CHECK_MODULES = (
     legacy_checks,
+    interface_checks,
     api_checks,
     system_checks,
     license_checks,
@@ -275,14 +281,16 @@ class FakeClient:
         Return a fixture response or simulate a configured API failure.
 
         Input:
-            url: API resource path.
-            kwargs: Additional keyword arguments forwarded to the operation.
+            url: Requested API path.
+            kwargs: Request options including verbose enumeration and GUI flags.
 
         Output:
-            Deep copy of the fixture response, or raises the configured API error.
+            Fixture response including local interface lists, or a simulated API error.
+
         """
         self.calls.append((url, kwargs))
-        values = {'/sys/status': SYSTEM, '/gui/sys/license': LICENSE,
+        values = {'/cli/global/system/interface': [], '/gui/sys/faceplate': [],
+            '/sys/status': SYSTEM, '/gui/sys/license': LICENSE,
                   '/gui/sys/resource/realtime': RESOURCES,
                   '/dvmdb/adom': [{'name': 'empty'}, {'name': 'production / 7.4'}],
                   '/logview/adom/empty/logstats': {'devs': []},
@@ -583,6 +591,43 @@ class CollectorTests(unittest.TestCase):
     Output:
         CollectorTests instance.
     """
+    def test_optional_ha_configuration(self):
+        """
+        Verify the HA configuration fills a missing or unknown mode from system status.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks both authentication methods, recognized modes, optional errors and filtered output.
+
+        """
+        for token_mode in (False, True):
+            for response, expected in (
+                ({'mode': 'standalone', 'password': 'excluded'}, 'standalone'),
+                ([{'mode': 'a-p'}], 'active-passive'),
+                ({'mode': 'a-a'}, 'active-active'),
+                ({'mode': 'unknown'}, None),
+                ('Permission denied', None),
+            ):
+                client = FakeClient({'/cli/global/system/ha': response})
+                if token_mode:
+                    client.api_token = 'test-token'
+                data = section(client)
+                self.assertIn(('/cli/global/system/ha', {'fields': ['mode'], 'verbose': True}), client.calls)
+                self.assertEqual(data['api']['errors'], [])
+                self.assertNotIn('password', data['system']['data'])
+                with patch.object(api_checks, 'HostLabel', lambda key, value: (key, value)):
+                    labels = dict(api_checks.host_labels_fortianalyzer(data))
+                self.assertEqual(labels.get('fortinet/ha_mode'), expected)
+        client = FakeClient({'/sys/status': dict(SYSTEM, **{'HA Mode': 'Stand Alone'})})
+        data = section(client)
+        self.assertEqual(data['system']['data']['HA Mode'], 'Stand Alone')
+        self.assertNotIn('/cli/global/system/ha', [url for url, _ in client.calls])
+        client = FakeClient({'/sys/status': dict(SYSTEM, **{'HA Mode': 'unknown'}),
+                             '/cli/global/system/ha': {'mode': 'a-p'}})
+        self.assertEqual(section(client)['system']['data']['HA Mode'], 'a-p')
+
     def test_api_version_encoding_logout_and_no_raw_device_data(self):
         """
         Verify API version encoding logout and no raw device data.
@@ -717,6 +762,63 @@ class CheckTests(unittest.TestCase):
     Output:
         CheckTests instance.
     """
+    def test_host_ha_mode_label(self):
+        """
+        Verify the reported FortiAnalyzer HA mode is normalized to the shared labels.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks standalone spellings, clustered modes and unavailable values.
+
+        """
+        for mode, expected in (
+            ('Stand Alone', 'standalone'),
+            ('Stand-Alone', 'standalone'),
+            ('standalone', 'standalone'),
+            ('a-p', 'active-passive'),
+            ('Active Passive', 'active-passive'),
+            ('a-a', 'active-active'),
+            ('Active Active', 'active-active'),
+            ('unknown', None),
+            (None, None),
+        ):
+            data = {'system': {'data': {'HA Mode': mode}}}
+            with patch.object(api_checks, 'HostLabel', lambda key, value: (key, value)):
+                labels = dict(api_checks.host_labels_fortianalyzer(data))
+            self.assertEqual(labels.get('fortinet/ha_mode'), expected)
+
+    def test_host_model_labels(self):
+        """
+        Verify normalized FortiAnalyzer model labels for virtual and hardware appliances.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks model, deployment and version labels for reported platform types.
+
+        """
+        for platform, model, deployment in (
+            ('FAZ-VM64', 'FAZ-VM', 'virtual'),
+            ('FAZVM64', 'FAZ-VM', 'virtual'),
+            ('FortiAnalyzer-VM', 'FAZ-VM', 'virtual'),
+            ('FAZ-200F', 'FAZ-200F', 'hardware'),
+            ('faz200f', 'FAZ-200F', 'hardware'),
+            ('200F', 'FAZ-200F', 'hardware'),
+            ('FortiAnalyzer 200F', 'FAZ-200F', 'hardware'),
+            (' unknown ', None, None),
+            ('', None, None),
+            (None, None, None),
+        ):
+            data = {'system': {'data': {'Platform Type': platform, 'Version': 'v7.6.9'}}}
+            with patch.object(api_checks, 'HostLabel', lambda key, value: (key, value)):
+                labels = dict(api_checks.host_labels_fortianalyzer(data))
+            self.assertEqual(labels.get('fortinet/model'), model)
+            self.assertEqual(labels.get('fortinet/deployment'), deployment)
+            self.assertEqual(labels['fortinet/version'], '7.6.9')
+
     def test_lograte_metrics_zero_and_total(self):
         """
         Verify log rate metrics zero and total.
@@ -1048,6 +1150,121 @@ class TransportTests(unittest.TestCase):
         client.opener = types.SimpleNamespace(open=respond)
         return client
 
+    def test_service_name_prefixes(self):
+        """
+        Check the product prefix of every service and the rendered interface name.
+
+        Input:
+            None.
+
+        Output:
+            None. Verifies service names without requiring a running Checkmk site.
+
+        """
+        for path in (FAMILY / 'agent_based').glob('*.py'):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.keyword) and node.arg == 'service_name':
+                    self.assertTrue(ast.literal_eval(node.value).startswith('FortiAnalyzer '), path)
+        template = interface_checks.check_plugin_fortianalyzer_interfaces.service_name
+        self.assertEqual(template % 'port1', 'FortiAnalyzer Interface port1')
+
+    def test_interface_api(self):
+        """
+        Join port settings and faceplate samples by name using the two HTTPS transports.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks request format, filtering, link discovery, counters and rates.
+
+        """
+        config = [{'name': 'port1', 'type': 1, 'status': 16, 'ip': ['192.0.2.1', '255.255.255.0'],
+                   'alias': 'WAN', 'allowaccess': 7}, {'name': 'port2', 'status': 16}]
+        live = [{'name': 'port2', 'up': 0}, {'name': 'port1', 'up': 1, 'bandwidth': 'Auto',
+                'received': 1257885154, 'sent': 5219553002}]
+        client = self.client({})
+        client.session = 'fixture'
+        responses = [
+            {'code': 0, 'data': {'result': [{'status': {'code': 0}, 'data': config}]}},
+            {'result': [{'status': {'code': 0}, 'data': live}]},
+        ]
+        with patch.object(client.opener, 'open', side_effect=[
+                io.BytesIO(json.dumps(data).encode()) for data in responses]) as transport:
+            ports = agent.collect_interfaces(client)
+        requests = [call.args[0] for call in transport.call_args_list]
+        self.assertEqual(json.loads(requests[0].data)['params'][0]['url'], '/cli/global/system/interface')
+        self.assertEqual(json.loads(requests[1].data), {'method': 'get', 'url': '/gui/sys/faceplate'})
+        self.assertEqual(requests[1].get_header('Cookie'), 'CURRENT_SESSION=fixture')
+        self.assertNotIn('allowaccess', ports['data']['port1'])
+        data = {'interfaces': ports}
+        self.assertEqual([s.item for s in interface_checks.discover_interfaces(data)], ['port1'])
+        with patch.object(interface_checks, 'get_value_store', return_value={}), \
+                patch.object(interface_checks, 'get_rate', side_effect=[125, 0]) as rates:
+            results = list(interface_checks.check_interfaces('port1', data))
+        self.assertEqual(rates.call_args_list[1].args[3], 5219553002)
+        self.assertEqual(metrics(results), {'faz_if_in_bps': 1000, 'faz_if_out_bps': 0})
+        self.assertIn('Address: 192.0.2.1/24', [r.summary for r in results if hasattr(r, 'summary')])
+        self.assertIn(check_types.State.CRIT, states(list(interface_checks.check_interfaces('port2', data))))
+        self.assertEqual(next(interface_checks.check_interfaces('missing', data)).state, check_types.State.UNKNOWN)
+
+    def test_interface_modes(self):
+        """
+        Verify token restrictions, unavailable faceplate data, rate resets and numeric capacity.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks partial failures, optional fields and per-direction utilization.
+
+        """
+        client = FakeClient({'/cli/global/system/interface': [{'name': 'port1', 'status': 'up'}],
+                             '/gui/sys/faceplate': 'denied'})
+        token_client = FakeClient({})
+        token_client.api_token = 'test-token'
+        data = agent.collect(token_client, None, None)
+        self.assertNotIn('interfaces', data)
+        self.assertFalse(any(call[0] in ('/cli/global/system/interface', '/gui/sys/faceplate')
+                             for call in token_client.calls if isinstance(call, tuple)))
+        self.assertEqual(list(interface_checks.discover_interfaces(data)), [])
+        data['interfaces'] = {'config_only': True, 'data': {'port1': {'status': 'up'}}}
+        self.assertEqual(list(interface_checks.discover_interfaces(data)), [])
+        ports = agent.collect_interfaces(client)
+        data = {'interfaces': ports, 'api': {'errors': []}}
+        self.assertEqual(next(api_checks.check_api(data)).state, check_types.State.WARN)
+        self.assertEqual([s.item for s in interface_checks.discover_interfaces(data)], ['port1'])
+        self.assertIn(check_types.State.UNKNOWN, states(list(interface_checks.check_interfaces('port1', data))))
+        ports['data']['port1'].update(up=1, bandwidth='1000 Mbps/Full Duplex', received=10, sent=2,
+                                    rx_packets=5, tx_packets=0)
+        with patch.object(interface_checks, 'get_value_store', return_value={}), \
+                patch.object(interface_checks, 'get_rate', side_effect=[12500000, 0, 3, 0]):
+            values = metrics(list(interface_checks.check_interfaces('port1', data)))
+        self.assertEqual(values['faz_if_in_usage'], 10)
+        self.assertEqual(values['faz_if_rx_packets'], 3)
+        with patch.object(interface_checks, 'get_value_store', return_value={}), \
+                patch.object(interface_checks, 'GetRateError', ValueError), \
+                patch.object(interface_checks, 'get_rate', side_effect=ValueError):
+            self.assertEqual(metrics(list(interface_checks.check_interfaces('port1', data))), {})
+
+    def test_ha_configuration_request_fields_and_verbose(self):
+        """
+        Verify that the HA configuration request selects only the readable mode field.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks JSON-RPC request parameters and the verbose flag.
+
+        """
+        client = self.client({'result': [{'status': {'code': 0}, 'data': {'mode': 'standalone'}}]})
+        result = client.call('/cli/global/system/ha', fields=['mode'], verbose=True)
+        request = json.loads(self.requests[-1].data)
+        self.assertEqual(request['params'], [{'url': '/cli/global/system/ha', 'fields': ['mode']}])
+        self.assertEqual(request['verbose'], 1)
+        self.assertEqual(result, {'mode': 'standalone'})
+
     def test_jsonrpc_login_flat_gui_cookie_and_logout(self):
         """
         Verify jsonrpc login flat gui cookie and logout.
@@ -1324,13 +1541,14 @@ class IntegrationTests(unittest.TestCase):
         Verify that all check plugins and the shared parser register exactly once.
 
         Input:
-            Feature modules imported through the Checkmk plugin namespace.
+            None.
 
         Output:
-            None; assertions fail for missing, duplicate or misplaced registrations.
+            None. Verifies unique registrations including the local interface check.
+
         """
         expected = {
-            'fortianalyzer_api', 'fortianalyzer_system', 'fortianalyzer_license',
+            'fortianalyzer_interfaces', 'fortianalyzer_api', 'fortianalyzer_system', 'fortianalyzer_license',
             'fortianalyzer_managed', 'fortianalyzer_adoms', 'fortianalyzer_total',
             'fortianalyzer_support', 'fortianalyzer_resources',
             'fortianalyzer_resources_combined', 'fortianalyzer_adom_logvolume',

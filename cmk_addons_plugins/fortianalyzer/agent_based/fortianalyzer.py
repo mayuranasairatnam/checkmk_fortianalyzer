@@ -10,6 +10,10 @@ from importlib import import_module
 
 
 _EXPORTS = {
+    'port_state': '.fortianalyzer_interfaces',
+    'discover_interfaces': '.fortianalyzer_interfaces',
+    'check_interfaces': '.fortianalyzer_interfaces',
+    'check_plugin_fortianalyzer_interfaces': '.fortianalyzer_interfaces',
     'check_adom_archive': '.fortianalyzer_adoms',
     'check_plugin_fortianalyzer_adom_archive': '.fortianalyzer_adoms',
     'last_logs': '.fortianalyzer_adoms',
@@ -25,6 +29,7 @@ _EXPORTS = {
     'check_adoms': '.fortianalyzer_adoms',
     'check_archive': '.fortianalyzer_adoms',
     'check_api': '.fortianalyzer_api',
+    'host_labels_fortianalyzer': '.fortianalyzer_api',
     'check_combined_resources': '.fortianalyzer_resources',
     'check_license': '.fortianalyzer_license',
     'check_lograte': '.fortianalyzer_adoms',

@@ -6,7 +6,7 @@ rendering (or the installed FortiManager definitions), avoiding duplicate
 global metric names when both packages are installed.
 """
 from cmk.graphing.v1 import Title
-from cmk.graphing.v1.metrics import AutoPrecision, Color, DecimalNotation, IECNotation, Metric, StrictPrecision, Unit
+from cmk.graphing.v1.metrics import AutoPrecision, Color, DecimalNotation, IECNotation, Metric, SINotation, StrictPrecision, Unit
 from cmk.graphing.v1.graphs import Graph, MinimalRange
 from cmk.graphing.v1.perfometers import Closed, FocusRange, Perfometer
 
@@ -73,3 +73,33 @@ graph_fortianalyzer_resources = Graph(name='fortianalyzer_resources', title=Titl
     simple_lines=['faz_cpu_percent', 'faz_memory_percent', 'faz_disk_percent'], minimal_range=MinimalRange(0, 100))
 graph_fortianalyzer_memory = Graph(name='fortianalyzer_memory', title=Title('FortiAnalyzer memory'),
     simple_lines=['faz_memory_used', 'faz_memory_total', 'faz_memory_free'])
+
+metric_faz_if_in_bps = Metric(name='faz_if_in_bps', title=Title('Interface traffic (In)'),
+    unit=Unit(SINotation('bit/s'), AutoPrecision(2)), color=Color.BLUE)
+
+metric_faz_if_out_bps = Metric(name='faz_if_out_bps', title=Title('Interface traffic (Out)'),
+    unit=Unit(SINotation('bit/s'), AutoPrecision(2)), color=Color.GREEN)
+graph_fortianalyzer_interface_bps = Graph(name='fortianalyzer_interface_bps', title=Title('Interface traffic'),
+    simple_lines=['faz_if_in_bps', 'faz_if_out_bps'], optional=['faz_if_out_bps'])
+graph_fortianalyzer_interface_bps_out = Graph(name='fortianalyzer_interface_bps_out', title=Title('Interface traffic (Out)'),
+    simple_lines=['faz_if_out_bps'], conflicting=['faz_if_in_bps'])
+
+metric_faz_if_in_usage = Metric(name='faz_if_in_usage', title=Title('Interface utilization (In)'),
+    unit=Unit(DecimalNotation('%'), AutoPrecision(2)), color=Color.BLUE)
+
+metric_faz_if_out_usage = Metric(name='faz_if_out_usage', title=Title('Interface utilization (Out)'),
+    unit=Unit(DecimalNotation('%'), AutoPrecision(2)), color=Color.GREEN)
+graph_fortianalyzer_interface_usage = Graph(name='fortianalyzer_interface_usage', title=Title('Interface utilization'),
+    simple_lines=['faz_if_in_usage', 'faz_if_out_usage'], optional=['faz_if_out_usage'])
+graph_fortianalyzer_interface_usage_out = Graph(name='fortianalyzer_interface_usage_out', title=Title('Interface utilization (Out)'),
+    simple_lines=['faz_if_out_usage'], conflicting=['faz_if_in_usage'])
+
+metric_faz_if_rx_packets = Metric(name='faz_if_rx_packets', title=Title('Interface packet rate (In)'),
+    unit=Unit(DecimalNotation('/s'), AutoPrecision(2)), color=Color.BLUE)
+
+metric_faz_if_tx_packets = Metric(name='faz_if_tx_packets', title=Title('Interface packet rate (Out)'),
+    unit=Unit(DecimalNotation('/s'), AutoPrecision(2)), color=Color.GREEN)
+graph_fortianalyzer_interface_packets = Graph(name='fortianalyzer_interface_packets', title=Title('Interface packet rate'),
+    simple_lines=['faz_if_rx_packets', 'faz_if_tx_packets'], optional=['faz_if_tx_packets'])
+graph_fortianalyzer_interface_packets_out = Graph(name='fortianalyzer_interface_packets_out', title=Title('Interface packet rate (Out)'),
+    simple_lines=['faz_if_tx_packets'], conflicting=['faz_if_rx_packets'])
