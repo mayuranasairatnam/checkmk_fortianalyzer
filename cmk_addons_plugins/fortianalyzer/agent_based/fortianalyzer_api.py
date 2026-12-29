@@ -38,7 +38,7 @@ def host_labels_fortianalyzer(section):
         section: Parsed fortianalyzer agent section.
 
     Output:
-        Yields normalized model, deployment, HA mode and version labels when available.
+        Yields vendor, product and available model, deployment, HA mode and version labels.
 
     """
     yield HostLabel("cmk/vendor", "fortinet")

@@ -879,25 +879,105 @@ class CheckTests(unittest.TestCase):
             data['adoms']['data']['empty'] = bad
             self.assertEqual(metrics(list(adoms_checks.check_total(NO_LEVELS, data))), {})
 
-    def test_system_and_managed(self):
+    def test_ha_summary_serials(self):
         """
-        Verify system and managed.
+        Keep distinct HA serial numbers in the FortiAnalyzer summary and details.
 
         Input:
-            Test fixtures and mocks defined by this test case.
+            None.
 
         Output:
-            None; assertions fail if the expected behavior is not met.
+            None. Checks peer filtering and fallback when the status query fails.
+
         """
+        values = {'/sys/status': dict(SYSTEM, **{'HA Mode': 'a-p'}),
+                  '/sys/ha/status': {'Primary': 'node, test-serial, 192.0.2.1',
+                                     'members': [{'Serial Number': 'PEER'}, {'Serial Number': 'PEER'}]}}
+        result, = system_checks.check_system_info(section(FakeClient(values)))
+        self.assertEqual(result.details.count('test-serial'), 1)
+        self.assertEqual(result.details.count('PEER'), 1)
+        self.assertIn('HA SN: PEER', result.summary)
+        values['/sys/ha/status'] = 'denied'
+        result, = system_checks.check_system_info(section(FakeClient(values)))
+        self.assertIn('Serial Number: test-serial', result.details)
+        self.assertIn('HA peer serial numbers: unavailable', result.details)
+
+    def test_compact_system_info(self):
+        """
+        Verify System Summary discovery and serial numbers in the summary and details.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks discovery, labeled summary and details, missing fields and API failures.
+
+        """
+        plugin = system_checks.check_plugin_fortianalyzer_system_info
+        self.assertEqual(plugin.service_name, 'FortiAnalyzer System Summary')
+        fields = {'Hostname': 'TEST-01', 'Platform Type': 'FAZVM64', 'Serial Number': 'TEST123',
+                  'HA Mode': 'Stand Alone'}
+        data = section(FakeClient({'/sys/status': fields}))
+        self.assertEqual(len(list(plugin.discovery_function(data))), 1)
+        result, = plugin.check_function(data)
+        self.assertEqual(result.state, check_types.State.OK)
+        self.assertEqual(result.summary, 'Hostname: TEST-01, Platform Model: FAZVM64, SN: TEST123, HA: Stand Alone')
+        self.assertEqual(result.details, 'Hostname: TEST-01\nPlatform Model: FAZVM64\nSerial Number: TEST123\nHA Mode: Stand Alone')
+        del data['system']['data']['HA Mode']
+        partial, = plugin.check_function(data)
+        self.assertEqual(partial.summary, 'Hostname: TEST-01, Platform Model: FAZVM64, SN: TEST123, HA: unavailable')
+        failed, = plugin.check_function(section(FakeClient({'/sys/status': 'denied'})))
+        self.assertEqual(failed.state, check_types.State.UNKNOWN)
+
+    def test_system_and_managed(self):
+        """
+        Verify system discovery, host identity labels and the logging device count.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks version monitoring, device counts and the exclusion of hostname and serial labels.
+
+        """
+        data = section(FakeClient({'/sys/status': dict(SYSTEM, **{'Platform Type': 'FAZVM64'})}))
+        self.assertEqual([s.item for s in system_checks.discover_system(data)],
+                         ['Version'])
+        with patch.object(api_checks, 'HostLabel', lambda key, value: (key, value)):
+            labels = dict(api_checks.host_labels_fortianalyzer(data))
+            self.assertNotIn('fortinet/hostname', labels)
+            self.assertNotIn('fortinet/serial_number', labels)
+            self.assertEqual(labels['fortinet/model'], 'FAZ-VM')
+            self.assertEqual(labels['fortinet/deployment'], 'virtual')
+            data['system']['data'].update({'Hostname': ' ', 'Serial Number': None})
+            labels = dict(api_checks.host_labels_fortianalyzer(data))
+            self.assertNotIn('fortinet/hostname', labels)
+            self.assertNotIn('fortinet/serial_number', labels)
         for item in system_checks.SYSTEM_FIELDS:
             result = list(system_checks.check_system(item, section()))
             self.assertEqual(set(states(result)), {check_types.State.OK})
             self.assertEqual([r.summary for r in result if isinstance(r, check_types.Result)], [str(SYSTEM[item])])
         self.assertEqual(metrics(list(managed_checks.check_managed(section()))), {'faz_logging_devices': 3})
         data = section()
-        del data['system']['data']['Hostname']
-        self.assertIn(check_types.State.UNKNOWN, states(list(system_checks.check_system('Hostname', data))))
-        self.assertEqual(states(list(system_checks.check_system('Version', data))), [check_types.State.OK])
+        del data['system']['data']['Version']
+        self.assertEqual(states(list(system_checks.check_system('Version', data))), [check_types.State.UNKNOWN])
+
+    def test_adom_log_discovery_without_global_count(self):
+        """
+        Keep individual log services when the global ADOM count is removed.
+
+        Input:
+            None.
+
+        Output:
+            None. Checks the remaining service name and exclusion handling.
+
+        """
+        self.assertFalse(hasattr(adoms_checks, 'check_plugin_fortianalyzer_adom'))
+        data = agent.collect(FakeClient(), 'user', 'password', ['empty'])
+        plugin = adoms_checks.check_plugin_fortianalyzer_adoms
+        services = [plugin.service_name % service.item for service in plugin.discovery_function(data)]
+        self.assertEqual(services, ['FortiAnalyzer ADOM production / 7.4 Log Metrics'])
 
     def test_license_math_and_zero_capacity(self):
         """
@@ -1544,11 +1624,12 @@ class IntegrationTests(unittest.TestCase):
             None.
 
         Output:
-            None. Verifies unique registrations including the local interface check.
+            None. Verifies unique registrations including the system overview and per-ADOM log checks.
 
         """
         expected = {
             'fortianalyzer_interfaces', 'fortianalyzer_api', 'fortianalyzer_system', 'fortianalyzer_license',
+            'fortianalyzer_system_info',
             'fortianalyzer_managed', 'fortianalyzer_adoms', 'fortianalyzer_total',
             'fortianalyzer_support', 'fortianalyzer_resources',
             'fortianalyzer_resources_combined', 'fortianalyzer_adom_logvolume',

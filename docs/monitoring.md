@@ -8,6 +8,10 @@ The descriptions below cover the full **Admin user** scope. **API user**
 collects system information, ADOM/total log metrics and API status, without SSH
 volume. See the [service comparison](../README.md#authentication-methods).
 
+## Host labels
+
+Discovery sets `cmk/vendor=fortinet` and `fortinet/product=fortianalyzer`. Recognized system fields provide `fortinet/model`, `fortinet/deployment`, `fortinet/version` and `fortinet/ha_mode`.
+
 ## Monitoring scope and services
 
 The special agent reads system, license, support and resource data through
@@ -18,7 +22,8 @@ API results. Optional SSH collection adds daily log volume and the CLI average.
 | Service | Data / performance metrics |
 | --- | --- |
 | FortiAnalyzer Interface &lt;port&gt; | Admin user only. Local port configuration, link status and directional traffic rates when available |
-| FortiAnalyzer System &lt;Field&gt; | One service each for Hostname, Version, Serial Number, Platform Type and Max Number of Admin Domains; `faz_max_adoms` |
+| FortiAnalyzer System Summary | Hostname, platform model and HA mode. Summary and details include local and available HA peer serials. |
+| FortiAnalyzer System Version | Firmware version |
 | FortiAnalyzer Device License | `used_devices`, `licensed_devices`, `free_devices`, `utilization_percent` |
 | FortiAnalyzer Managed Devices | FortiGates / Logging Devices; `faz_logging_devices` |
 | FortiAnalyzer Support | Status, expiry date, remaining days; `faz_support_days` |
@@ -28,8 +33,8 @@ API results. Optional SSH collection adds daily log volume and the CLI average.
 | FortiAnalyzer Total Log Metrics | Complete or reported log rate across the monitored ADOMs; optional SSH volume metrics |
 | FortiAnalyzer API | Collection errors, including failed logout |
 
-System information uses dedicated services whose OK summaries contain the
-individual API value, such as `CH-FAZ-001` or `10000`. Resources are displayed
+System Summary shows hostname, platform model and HA mode. System Version remains
+a separate service. Resources are displayed
 in one combined service. Separate hardware/software inventory is not included.
 
 Log rates are summed across all devices and VDOMs within an ADOM. The API
@@ -42,9 +47,16 @@ no aggregate `devices` or `vdoms` metric. Per-ADOM counts come from the `devs`
 and `vdoms` lists returned by Logview; the appliance-wide logging-device count
 comes separately from `dev_num_count.fgt_cnt.val`.
 
-The five System fields are Hostname, Version, Serial Number, Platform Type and
-Max Number of Admin Domains. Missing or invalid fields produce UNKNOWN; ADOM
-capacity must be a non-negative integer.
+After upgrading to 1.0.3, rescan the host, remove the vanished Hostname, Serial Number
+and Platform Type services, accept **FortiAnalyzer System Summary** and the discovered host labels and activate changes.
+In HA mode the agent queries `/sys/ha/status` for peer serial numbers. If the
+query fails or returns no peers, the local serial stays visible and the peer
+field shows `unavailable`.
+Platform Type supplies `fortinet/model` and `fortinet/deployment`. For example,
+`FAZVM64` maps to `FAZ-VM` and `virtual`.
+
+Remove the vanished **FortiAnalyzer ADOM** or **FortiAnalyzer System Max Number of Admin Domains**
+service during discovery. Keep the individual ADOM log and archive services.
 
 **Local interfaces.** After upgrading, run service discovery and replace the old
 `Interface <port>` services with `FortiAnalyzer Interface <port>`. Update any
@@ -119,7 +131,7 @@ average. Configure these in the ADOM or total **log metrics** rule; per-ADOM
 rules match the ADOM item. Legacy standalone daily-volume rules remain for old
 services but do not configure the combined services.
 
-## Last log and archive retention
+### Last log and archive retention
 
 **FortiAnalyzer Last Log** uses the newest [VDOM log timestamp](https://community.fortinet.com/fortianalyzer-6/technical-tip-how-to-monitor-fortigate-connectivity-via-fortianalyzer-api-163414)
 per device. Services show ADOM / device name. The serial number identifies
@@ -205,12 +217,20 @@ combined Resources service and ADOM/Total Log Metrics services.
 
 The package defines combined and individual graphs for license counts and
 utilization, ADOM devices/VDOMs, CPU/disk/memory percentages and memory sizes.
-It also defines maximum ADOM capacity, logging-device count and support-lifetime
+It also defines logging-device count and support-lifetime
 graphs, plus a device-license utilization perfometer with a 0–100% range.
 Complete and incomplete log rates have separate graphs. Daily and CLI-average
 volume each have a graph when SSH metrics are present. API user retains graphs
 for the metrics it collects; it supplies no GUI or volume samples. Old samples
 are not erased when switching methods, and new graphs require collected metrics.
+
+## Perf-O-Meters
+
+Service views include Perf-O-Meters for resource and license usage, support lifetime, network traffic, device and VDOM counts, log rates, daily volume, archive retention and last log age.
+Checkmk selects a matching display from the metrics reported by each service.
+The focus range controls the scale and does not change alert thresholds.
+Traffic displays show incoming traffic on the left and outgoing traffic on the right.
+The stacked resource display places CPU above memory. Individual resource metrics also have single bars.
 
 ## Troubleshooting
 
@@ -238,3 +258,7 @@ If the total log rate is incomplete, check the API service and compare the resul
   user therefore needs access to every ADOM intended for monitoring.
 - ADOM requests run sequentially. The total is a sum of the returned values,
   not an exactly synchronized snapshot.
+
+When upgrading from a build with **FortiAnalyzer System**, rescan the host and replace
+that service with **FortiAnalyzer System Summary**. Remove obsolete discovered
+`fortinet/hostname` and `fortinet/serial_number` labels and activate changes.

@@ -6,10 +6,10 @@
 
 ---
 
-Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.2**
+Author: **Mayuran Asairatnam** · Package: **check_fortianalyzer** · Version: **1.0.3**
 
-Monitor FortiAnalyzer through a native special agent without an appliance agent.
-Choose **Admin user** for full scope plus optional SSH volume, or **API user** for system information and ADOM log rates using a token.
+Monitor FortiAnalyzer with a native Checkmk special agent.
+The agent runs on the Checkmk server and queries the FortiAnalyzer JSON-RPC API over HTTPS.
 
 ## Monitoring scope
 
@@ -25,11 +25,8 @@ Monitor system information, local interfaces, ADOM log rates and API health. Adm
 | Inbound and outbound traffic graphs | After two byte counter samples | Not collected |
 | Interface utilization (%) | With traffic rates and a numeric faceplate speed | Not collected |
 | RX and TX packet rates | With packet counters | Not collected |
-| FortiAnalyzer System Hostname | Yes | Yes |
+| FortiAnalyzer System Summary — hostname, platform model, serial numbers and HA mode | Yes | Yes |
 | FortiAnalyzer System Version | Yes | Yes |
-| FortiAnalyzer System Serial Number | Yes | Yes |
-| FortiAnalyzer System Platform Type | Yes | Yes |
-| FortiAnalyzer System Max Number of Admin Domains | Yes | Yes |
 | FortiAnalyzer ADOM &lt;Name&gt; Log Metrics — rate, devices, VDOMs | Yes | Yes |
 | FortiAnalyzer ADOM &lt;Name&gt; Archive Retention | Discovery rule | Discovery rule |
 | FortiAnalyzer Total Log Metrics — aggregate rate | Yes | Yes |
@@ -40,7 +37,7 @@ Monitor system information, local interfaces, ADOM log rates and API health. Adm
 | FortiAnalyzer Support — status and expiry | Yes | Not collected |
 | SSH daily volume / CLI average in ADOM and Total Log Metrics | Optional | Silently skipped |
 | ADOM exclusions | Yes | Yes |
-| Graphs for collected metrics | Yes | Yes; system capacity, rates and ADOM counts |
+| Graphs for collected metrics | Yes | Yes; rates and per-ADOM device counts |
 | Session login / logout | Yes | No; Bearer token |
 | GUI proxy queries for license, resources and interfaces | Yes | No |
 

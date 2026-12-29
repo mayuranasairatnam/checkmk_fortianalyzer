@@ -288,7 +288,7 @@ def list_data(data):
     return data
 
 
-SYSTEM_KEYS = ('HA Mode', 'Hostname', 'Max Number of Admin Domains', 'Platform Type', 'Serial Number', 'Version')
+SYSTEM_KEYS = ('HA Mode', 'Hostname', 'Platform Type', 'Serial Number', 'Version')
 
 
 def log_timestamp(row):
@@ -434,6 +434,37 @@ def collect_interfaces(client):
     return {'data': ports, 'sampled': time.time(), 'errors': errors}
 
 
+def ha_peer_serials(client, local_serial):
+    """
+    Extract distinct remote appliance serial numbers from the FortiAnalyzer HA status.
+
+    Input:
+        client: Authenticated FortiAnalyzer API client.
+        local_serial: Local serial number from system status to exclude from the peer list.
+
+    Output:
+        Sorted peer serial numbers or an empty list when HA data is unavailable.
+
+    """
+    try:
+        ha = object_data(client.call('/sys/ha/status', verbose=True))
+    except APIError:
+        return []
+    serials = set()
+    primary = ha.get('Primary')
+    if isinstance(primary, str):
+        parts = primary.split(',')
+        if len(parts) >= 2:
+            serials.add(parts[1].strip())
+    members = ha.get('members')
+    if isinstance(members, list):
+        for member in members:
+            serial = member.get('Serial Number') if isinstance(member, dict) else None
+            if isinstance(serial, str):
+                serials.add(serial.strip())
+    return sorted(serials - {'', str(local_serial).strip()})
+
+
 def collect(client, user, password, exclude_adoms=()):
     """
     Collect interface data, monitoring data and optional HA configuration while preserving partial failures and closing the session.
@@ -445,7 +476,7 @@ def collect(client, user, password, exclude_adoms=()):
         exclude_adoms: ADOM names to exclude from collection.
 
     Output:
-        Section dictionary with API diagnostics and local interfaces only for admin sessions.
+        Section dictionary with HA peer serials, diagnostics and admin-only local interfaces.
 
     """
     token_mode = bool(getattr(client, 'api_token', None))
@@ -476,6 +507,9 @@ def collect(client, user, password, exclude_adoms=()):
                             mode = '-'.join(str(ha.get('mode')).lower().split())
                             if mode in valid_modes:
                                 data['HA Mode'] = mode
+                    mode = '-'.join(str(data.get('HA Mode') or '').lower().split())
+                    if mode not in ('', '0', 'standalone', 'stand-alone', 'disabled', 'unknown'):
+                        data['ha_peer_serials'] = ha_peer_serials(client, data.get('Serial Number'))
                 elif key == 'license':
                     data = {k: data[k] for k in ('current_num_dev', 'max_num_dev', 'dev_num_count', 'licenses') if k in data}
                 else:

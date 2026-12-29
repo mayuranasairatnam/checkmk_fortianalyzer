@@ -122,7 +122,7 @@ under [Tested environments](../README.md#tested-environments). For UNKNOWN state
 API service, account permissions and response fields first. Invalid values are
 not replaced with fabricated zeros.
 
-## Error handling and password protection
+## Error handling and credential protection
 
 - Configure Admin user credentials or an API token in the FortiAnalyzer rule.
   Checkmk supplies passwords and tokens through secret references; credentials

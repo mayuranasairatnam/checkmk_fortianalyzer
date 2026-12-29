@@ -48,6 +48,8 @@ _EXPORTS = {
     'check_plugin_fortianalyzer_total_logvolume': '.fortianalyzer_logvolume',
     'check_resources': '.fortianalyzer_resources',
     'check_support': '.fortianalyzer_support',
+    'check_system_info': '.fortianalyzer_system',
+    'check_plugin_fortianalyzer_system_info': '.fortianalyzer_system',
     'check_system': '.fortianalyzer_system',
     'check_total': '.fortianalyzer_adoms',
     'check_total_logvolume': '.fortianalyzer_logvolume',

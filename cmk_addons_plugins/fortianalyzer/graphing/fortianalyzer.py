@@ -8,7 +8,7 @@ global metric names when both packages are installed.
 from cmk.graphing.v1 import Title
 from cmk.graphing.v1.metrics import AutoPrecision, Color, DecimalNotation, IECNotation, Metric, SINotation, StrictPrecision, Unit
 from cmk.graphing.v1.graphs import Graph, MinimalRange
-from cmk.graphing.v1.perfometers import Closed, FocusRange, Perfometer
+from cmk.graphing.v1.perfometers import Bidirectional, Closed, FocusRange, Open, Perfometer, Stacked
 
 COUNT = Unit(DecimalNotation(''), StrictPrecision(0))
 PERCENT = Unit(DecimalNotation('%'), AutoPrecision(1))
@@ -16,7 +16,6 @@ BYTES = Unit(IECNotation('B'), AutoPrecision(2))
 RATE = Unit(DecimalNotation('logs/s'), AutoPrecision(2))
 DAYS = Unit(DecimalNotation('days'), StrictPrecision(0))
 
-metric_faz_max_adoms = Metric(name='faz_max_adoms', title=Title('Maximum ADOMs'), unit=COUNT, color=Color.BLUE)
 metric_faz_logging_devices = Metric(name='faz_logging_devices', title=Title('FortiGates / Logging Devices'), unit=COUNT, color=Color.BLUE)
 metric_logs_per_second = Metric(name='logs_per_second', title=Title('Log rate'), unit=RATE, color=Color.BLUE)
 metric_faz_reported_logs_per_second = Metric(name='faz_reported_logs_per_second', title=Title('Reported log rate (incomplete coverage)'), unit=RATE, color=Color.ORANGE)
@@ -49,8 +48,6 @@ perfometer_fortianalyzer_license = Perfometer(name='fortianalyzer_license',
 # Single-metric graphs also work when other API measurements are unavailable.
 graph_fortianalyzer_license_utilization = Graph(name='fortianalyzer_license_utilization', title=Title('FortiAnalyzer Device license utilization'),
     simple_lines=['utilization_percent'], minimal_range=MinimalRange(0, 100))
-graph_fortianalyzer_max_adoms = Graph(name='fortianalyzer_max_adoms', title=Title('FortiAnalyzer Maximum ADOMs'),
-    simple_lines=['faz_max_adoms'])
 graph_fortianalyzer_managed = Graph(name='fortianalyzer_managed', title=Title('FortiAnalyzer FortiGates / Logging Devices'),
     simple_lines=['faz_logging_devices'])
 graph_fortianalyzer_support = Graph(name='fortianalyzer_support', title=Title('FortiAnalyzer Remaining support lifetime'),
@@ -103,3 +100,79 @@ graph_fortianalyzer_interface_packets = Graph(name='fortianalyzer_interface_pack
     simple_lines=['faz_if_rx_packets', 'faz_if_tx_packets'], optional=['faz_if_tx_packets'])
 graph_fortianalyzer_interface_packets_out = Graph(name='fortianalyzer_interface_packets_out', title=Title('Interface packet rate (Out)'),
     simple_lines=['faz_if_tx_packets'], conflicting=['faz_if_rx_packets'])
+
+metric_faz_archive_days = Metric(name='faz_archive_days', title=Title('Archive age'), unit=DAYS, color=Color.BLUE)
+metric_faz_last_log_age = Metric(
+    name='faz_last_log_age', title=Title('Age of last log'), unit=Unit(DecimalNotation('s')), color=Color.ORANGE)
+
+graph_faz_archive_days = Graph(
+    name='faz_archive_days', title=Title('Archive age'), simple_lines=['faz_archive_days'])
+graph_faz_last_log_age = Graph(
+    name='faz_last_log_age', title=Title('Age of last log'), simple_lines=['faz_last_log_age'])
+
+perfometer_faz_resources = Stacked(
+    name="faz_resources",
+    upper=Perfometer(name="faz_resources_cpu", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["faz_cpu_percent"]),
+    lower=Perfometer(name="faz_resources_memory", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["faz_memory_percent"]),
+)
+perfometer_faz_cpu_percent = Perfometer(
+    name="faz_cpu_percent", focus_range=FocusRange(Closed(0), Closed(100)), segments=["faz_cpu_percent"],
+)
+perfometer_faz_memory_percent = Perfometer(
+    name="faz_memory_percent", focus_range=FocusRange(Closed(0), Closed(100)), segments=["faz_memory_percent"],
+)
+perfometer_faz_disk_percent = Perfometer(
+    name="faz_disk_percent", focus_range=FocusRange(Closed(0), Closed(100)), segments=["faz_disk_percent"],
+)
+perfometer_faz_support_days = Perfometer(
+    name="faz_support_days", focus_range=FocusRange(Open(0), Open(365)), segments=["faz_support_days"],
+)
+perfometer_faz_if_in_usage_pair = Bidirectional(
+    name="faz_if_in_usage_pair",
+    left=Perfometer(name="faz_if_in_usage_pair_left", focus_range=FocusRange(Closed(0), Closed(100)),
+                    segments=["faz_if_in_usage"]),
+    right=Perfometer(name="faz_if_in_usage_pair_right", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["faz_if_out_usage"]),
+)
+perfometer_faz_if_in_bps_pair = Bidirectional(
+    name="faz_if_in_bps_pair",
+    left=Perfometer(name="faz_if_in_bps_pair_left", focus_range=FocusRange(Closed(0), Open(1000000)),
+                    segments=["faz_if_in_bps"]),
+    right=Perfometer(name="faz_if_in_bps_pair_right", focus_range=FocusRange(Closed(0), Open(1000000)),
+                     segments=["faz_if_out_bps"]),
+)
+perfometer_faz_logging_devices = Perfometer(
+    name="faz_logging_devices", focus_range=FocusRange(Closed(0), Open(100)), segments=["faz_logging_devices"],
+)
+perfometer_faz_logs_per_second = Perfometer(
+    name="faz_logs_per_second", focus_range=FocusRange(Closed(0), Open(100)), segments=["logs_per_second"],
+)
+perfometer_faz_reported_logs_per_second = Perfometer(
+    name="faz_reported_logs_per_second", focus_range=FocusRange(Closed(0), Open(100)), segments=["faz_reported_logs_per_second"],
+)
+perfometer_faz_log_gb_day = Perfometer(
+    name="faz_log_gb_day", focus_range=FocusRange(Closed(0), Open(100)), segments=["faz_log_gb_day"],
+)
+perfometer_faz_log_average_gb_day = Perfometer(
+    name="faz_log_average_gb_day", focus_range=FocusRange(Closed(0), Open(100)), segments=["faz_log_average_gb_day"],
+)
+perfometer_faz_archive_days = Perfometer(
+    name="faz_archive_days", focus_range=FocusRange(Open(0), Open(365)), segments=["faz_archive_days"],
+)
+perfometer_faz_last_log_age = Perfometer(
+    name="faz_last_log_age", focus_range=FocusRange(Closed(0), Open(3600)), segments=["faz_last_log_age"],
+)
+perfometer_faz_vdoms = Perfometer(
+    name="faz_vdoms", focus_range=FocusRange(Closed(0), Open(100)), segments=["vdoms"],
+)
+perfometer_faz_memory_used = Perfometer(
+    name="faz_memory_used", focus_range=FocusRange(Closed(0), Open(1073741824)), segments=["faz_memory_used"],
+)
+perfometer_faz_memory_free = Perfometer(
+    name="faz_memory_free", focus_range=FocusRange(Closed(0), Open(1073741824)), segments=["faz_memory_free"],
+)
+perfometer_faz_memory_total = Perfometer(
+    name="faz_memory_total", focus_range=FocusRange(Closed(0), Open(1073741824)), segments=["faz_memory_total"],
+)

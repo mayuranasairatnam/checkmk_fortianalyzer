@@ -1,6 +1,6 @@
 # Development, tests and releases
 
-[← README](../README.md) · [Installation](installation.md) · [Authentication](authentication.md) · [Monitoring](monitoring.md) · [Development](development.md)
+[← README](../README.md) · [Installation](installation.md) · [Authentication](authentication.md) · [Monitoring](monitoring.md)
 
 ## Source layout, tests and reproducible package build
 
@@ -18,7 +18,7 @@ is packaged; the import symlink is excluded.
 | `graphing/fortianalyzer.py` | Metrics, graphs and license perfometer |
 | `agent_based/fortianalyzer.py` | Compatibility imports for checks compiled before the module split |
 | `agent_based/fortianalyzer_api.py` | JSON parser and API status |
-| `agent_based/fortianalyzer_system.py` | System identity and capacity |
+| `agent_based/fortianalyzer_system.py` | System overview and version |
 | `agent_based/fortianalyzer_license.py` | Device license capacity and utilization |
 | `agent_based/fortianalyzer_managed.py` | Logging device count |
 | `agent_based/fortianalyzer_adoms.py` | ADOM and total log rates, including volume |
@@ -95,11 +95,18 @@ means the files are identical.
 
 ```sh
 first=$(mktemp) &&
-  cp check_fortianalyzer-1.0.2.mkp "$first" &&
+  cp check_fortianalyzer-1.0.3.mkp "$first" &&
   python3 -B build_mkp.py &&
-  cmp "$first" check_fortianalyzer-1.0.2.mkp &&
+  cmp "$first" check_fortianalyzer-1.0.3.mkp &&
   rm "$first"
 ```
+
+## Check the installed package
+
+As the Checkmk site user, replace `HOST` with the configured host name.
+Use `cmk -D HOST` to check the data source and `cmk -d HOST` to inspect the agent output.
+After service discovery, run `cmk -nv HOST` and compare the results with the
+[monitoring guide](monitoring.md). Keep the agent output private.
 
 ## CI and releases
 
@@ -118,7 +125,7 @@ The release job uses the automatic `GITHUB_TOKEN` with `contents: write`.
 Download installable packages from the repository's
 [GitHub Releases](https://github.com/mayuranasairatnam/checkmk_fortianalyzer/releases).
 
-Local builds default to `1.0.2` and produce `check_fortianalyzer-1.0.2.mkp`.
+Local builds default to `1.0.3` and produce `check_fortianalyzer-1.0.3.mkp`.
 To override the version for one build, run `python3 -B build_mkp.py --version 1.2.3`.
 
 Rerunning a released commit replaces its MKP asset with `--clobber`.
